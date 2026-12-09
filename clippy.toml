@@ -12,3 +12,4 @@ check-private-items = true
 # statement or the block's attributes.
 accept-comment-above-statement = true
 accept-comment-above-attributes = true
+allowed-duplicate-crates = ["syn", "windows-link", "windows-sys"]

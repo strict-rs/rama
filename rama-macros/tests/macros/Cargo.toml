@@ -6,8 +6,9 @@ authors = [
     "David Tolnay <dtolnay@gmail.com>",
     "Glen Henri J. De Cauwsemaecker <glen@plabayo.tech>",
 ]
-edition = "2024"
+edition = { workspace = true }
 publish = false
+rust-version = { workspace = true }
 
 [lib]
 path = "lib.rs"

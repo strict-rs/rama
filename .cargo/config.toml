@@ -13,6 +13,14 @@ term.verbose = false
 
 term.color   = "auto"
 
+# Repository-specific extensions live in the `stask` crate. `cargo stask x`
+# expands to `cargo run --package stask --quiet -- x`; standard workflows use
+# the installed `template` binary instead.
+alias.stask   = ["run", "--package", "stask", "--quiet", "--"]
+
+# Shared compiler flags for every workspace compilation.
+build.rustflags = ["--cfg=tokio_unstable"]
+
 # Resilient crates.io fetches for fragile environments like CI.
 [net]
 retry = 10

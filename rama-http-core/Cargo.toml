@@ -65,7 +65,7 @@ want = { workspace = true }
 
 [dev-dependencies]
 quickcheck = { workspace = true }
-rama-error = { path = "../rama-error" }
+rama-error = { workspace = true, default-features = true }
 rama-http = { workspace = true, features = ["compression"] }
 rama-quic = { workspace = true, features = ["rustls", "ring", "test-utils"] }
 rama-tls = { workspace = true }
