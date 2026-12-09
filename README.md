@@ -1,3 +1,5 @@
+<!-- Do not edit; generated file. -->
+
 [![rama banner](./docs/img/rama_banner.jpeg)](https://ramaproxy.org/)
 
 [![Crates.io][crates-badge]][crates-url]

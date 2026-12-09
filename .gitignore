@@ -45,3 +45,19 @@ mutants.out.old/
 
 # Local Apple transparent-proxy benchmark artifacts
 /ffi/apple/examples/transparent_proxy/benchmarks/
+/target/
+**/*.rmeta
+cov/
+/report/
+/metrics/
+/mutants.out/
+/mutants.out.old/
+**/*.bk
+!/Cargo.lock
+.idea/
+.vscode/
+*.swp
+*.swo
+Thumbs.db
+.envrc
+.direnv/

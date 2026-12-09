@@ -56,9 +56,9 @@ _ensure-rust-target-unix TARGET:
 _ensure-rust-target-windows TARGET:
     @if (-not (rustup target list --installed | Select-String -SimpleMatch -Quiet {{TARGET}})) { rustup target add {{TARGET}} }
 
-fmt *ARGS:
-    cargo fmt --all {{ARGS}}
-    just rama-quic/fmt-interop {{ARGS}}
+# Format the workspace or owning crate.
+fmt *args:
+    template fmt --from "{{invocation_directory()}}" {{args}}
 
 fmt-crate CRATE *ARGS:
     cargo fmt -p {{CRATE}} {{ARGS}}
@@ -77,7 +77,9 @@ sort:
 sort-check *ARGS:
     cargo sort --workspace --check {{ARGS}}
 
-lint: fmt sort
+# Run strict Clippy on the workspace or owning crate.
+lint *args:
+    template lint --from "{{invocation_directory()}}" {{args}}
 
 deny:
     @cargo install cargo-deny
@@ -88,9 +90,9 @@ deny:
 harness-targets := "-p rama -p rama-js -p rama-pac --test 'interpreter_*' --test native-relay"
 
 # Fuzz-only code is checked separately with `check-fuzz`.
-check:
-    cargo check --workspace --all-targets --all-features
-    cargo check {{harness-targets}} --all-features
+# Type-check the workspace or owning crate.
+check *args:
+    template check --from "{{invocation_directory()}}" {{args}}
 
 # type check for the fuzz targets, without nightly or a sanitizer
 check-fuzz:
@@ -238,9 +240,9 @@ _extra-checks-unix:
 _extra-checks-windows:
     @echo "Skipping extra checks on Windows"
 
-doc:
-    cargo doc --all-features --no-deps --workspace --exclude rama-cli --exclude rama-net-apple-xpc
-    just doc-crate rama-cli
+# Build docs for the workspace or owning crate.
+doc *args:
+    template doc --from "{{invocation_directory()}}" {{args}}
 
 doc-crate CRATE:
     cargo doc --all-features --no-deps -p {{CRATE}}
@@ -258,14 +260,13 @@ docsrs-check-full:
 docsrs-check-native:
     uv run --frozen --project scripts/ci python {{justfile_directory()}}/scripts/docsrs_check.py
 
+# Run the cargo-hack feature-matrix gate.
 hack:
-    @cargo install cargo-hack
-    cargo hack check --each-feature --no-dev-deps --workspace
+    template hack
 
-test *ARGS:
-    @just _ensure-installed cargo-nextest cargo-nextest
-    cargo nextest run --all-features --workspace {{ARGS}}
-    bash scripts/test-crypto.sh all {{ARGS}}
+# Run nextest unit and integration tests.
+test *args:
+    template test --from "{{invocation_directory()}}" {{args}}
 
 # Run crypto and TLS tests with each backend isolated (or choose rustcrypto/ring/aws-lc/boring/large-dates).
 test-crypto BACKEND="all" *ARGS:
@@ -276,8 +277,9 @@ test-no-default-features *ARGS:
     @just _ensure-installed cargo-nextest cargo-nextest
     cargo nextest run --no-default-features --workspace {{ARGS}}
 
-test-doc *ARGS:
-    cargo test --doc --all-features --workspace {{ARGS}}
+# Run doctests with `cargo test --doc`.
+test-doc *args:
+    template test-doc --from "{{invocation_directory()}}" {{args}}
 
 test-datastar-sdk *ARGS:
     bash scripts/test-datastar-sdk.sh {{ARGS}}
@@ -631,3 +633,165 @@ remote-healthcheck *ARGS:
 test-js-interpreter *ARGS:
     @just _ensure-installed cargo-nextest cargo-nextest
     cargo nextest run -p rama-js -p rama-pac --all-features --test 'interpreter_*' {{ARGS}}
+
+# List available repository commands.
+default:
+    @just --list --unsorted
+
+# Initialize or advance staged strict ecosystem adoption.
+init *args:
+    template init {{args}}
+
+# Scaffold a workspace crate with `just new <name>` or `just new <name> --bin`.
+new *args:
+    template new {{args}}
+
+# The everyday code commands forward all args verbatim and always pass the
+# directory you ran `just` from as `--from`. With no args they run the whole
+# workspace; an optional leading PATH scopes to the crate that owns it (resolved
+# against `--from`); anything after `--` is forwarded to the underlying cargo
+# tool. Examples: `just lint`, `just lint src`, `just lint src -- --fix`.
+
+# Reject forbidden `#[allow(...)]` and `#[expect(...)]` attributes.
+lint-attrs:
+    template lint-attrs
+
+# Run nextest and doctests together.
+test-all *args:
+    template test-all --from "{{invocation_directory()}}" {{args}}
+
+# Generate and gate cargo-llvm-cov coverage reports.
+coverage *args:
+    template coverage {{args}}
+
+# Run union coverage across the each-feature matrix.
+coverage-per-feature:
+    template coverage-per-feature
+
+# Run cargo-audit and cargo-deny supply-chain checks.
+audit:
+    template audit
+
+# Detect unused dependencies with cargo-machete and cargo-udeps.
+deadcode:
+    template deadcode
+
+# Run the full local CI mirror in CI order.
+ci:
+    template ci
+
+# Run the pre-commit gate and stage generated metrics and badges.
+precommit:
+    template precommit
+
+# Rebuild and reinstall the worktree-private pre-commit hook.
+precommit-refresh:
+    template precommit-refresh
+
+# Upgrade manifest dependency requirements and refresh the lockfile.
+upgrade:
+    template upgrade
+
+# Refresh transitive lockfile dependencies without changing manifests.
+update:
+    template update
+
+# Report outdated workspace dependencies.
+outdated:
+    template outdated
+
+# Apply the configured or explicitly selected template branch without merging
+# template history; the sidecar remains the sole steady-state source authority.
+update-template *args:
+    template update-template {{args}}
+
+# Regenerate `template-lint.toml` and `template-clippy.toml`.
+gen-lint-template *args:
+    template gen-lint-template {{args}}
+
+# Split existing Markdown doc(s) into consumer fragments and regenerate them
+# in place: `just migrate-md [PATH]`. PATH may be a file or a directory
+# (recursive); with no PATH it self-heals legacy fragment layouts instead.
+migrate-md *args:
+    template docs migrate --from "{{invocation_directory()}}" {{args}}
+
+# Regenerate generated Markdown docs from configured fragments.
+gen-md:
+    template docs gen
+
+# Render live repo structure, command, gate, and generated-doc facts.
+repo-overview *args:
+    template repo-overview {{args}}
+
+# Render agent helper reports for gates and staged changes.
+agent *args:
+    template agent {{args}}
+
+# Run cyclomatic, duplication, and tokei code-quality checks.
+cq:
+    template cq
+
+# Rerun the test suite with SNAPSHOTS=overwrite so `ensure_snapshot` rewrites
+# stale snapshot files in place; review the result with `git diff`.
+
+# Refresh committed snapshot files.
+snap-update:
+    template snap-update
+
+# Rerun the test suite with STRICT_TEST_SEED=random so
+# `proptest::strict::ensure_property` draws fresh entropy instead of its fixed
+# seed; pin any counterexample as a named unit test. Replay a specific seed with
+# `STRICT_TEST_SEED=<n> just test`.
+
+# Rerun property tests with a random strict-test seed.
+fuzz:
+    template fuzz
+
+# Mutation testing via cargo-mutants (the anti-filler gate): rewrites the source
+# one mutation at a time and reruns the suite; a surviving mutant is code a test
+# reached without checking, i.e. a missing assertion.
+#
+# The runner first lists candidates and adds exact cfg-inactive excludes for
+# source that cannot compile under the effective target/features/Cargo cfg
+# configuration, then mutates the workspace; scope a PR with
+# `just mutants -- --in-diff <file>` or shard a big run with
+# `just mutants -- --shard 1/4`.
+
+# Run the default cargo-mutants gate with cfg-aware excludes.
+mutants *args:
+    template mutants {{args}}
+
+# Distributed mutation testing via the installed Cargo command surface. It
+# reuses the same cfg-aware preflight as `just mutants`, then passes the
+# generated excludes into the fleet planner for the invoking consumer repo.
+
+# Plan distributed mutation work with the shared fleet runner.
+mutant-fleet *args:
+    template mutant-fleet {{args}}
+
+# Run the active-code mutation matrix across feature configurations.
+comprehensive-mutants *args:
+    template comprehensive-mutants {{args}}
+
+# Regenerate the committed README badges under badges/ from transient
+# measurement reports and tracked policy files.
+
+# Regenerate committed README badges from current measurements and policy.
+badges:
+    template badges
+
+# Cross-compile release artifacts via cargo zigbuild (zig as the cross
+# linker) for the default target set; pass --target <TRIPLE> (repeatable,
+# glibc-suffix form accepted) to build a different set.
+
+# Cross-compile release artifacts via cargo-zigbuild.
+cross *args:
+    template cross {{args}}
+
+# Run a consumer-registered extension command (registry: stask/src/extensions.rs).
+# `--from` is always forwarded; the handler reads it via `CommandContext::invocation_dir()`.
+# Pass an extension's own dashed flags after `--`:  just x release-notes -- --since v1.2
+
+# Print the installed template command help.
+help:
+    template help

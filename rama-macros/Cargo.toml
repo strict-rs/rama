@@ -38,8 +38,8 @@ quote = { workspace = true }
 syn = { workspace = true, features = ["full"] }
 
 [dev-dependencies]
-paste-test-suite = { version = "0", path = "tests/macros" }
-renamed-rama-core = { package = "rama-core", path = "../rama-core" }
+paste-test-suite = { workspace = true }
+renamed-rama-core = { workspace = true }
 rustversion = { workspace = true }
 trybuild = { workspace = true, features = ["diff"] }
 

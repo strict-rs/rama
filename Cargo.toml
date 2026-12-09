@@ -89,7 +89,7 @@ members = [
 version = "0.5.0"
 license = "MIT OR Apache-2.0"
 edition = "2024"
-repository = "https://github.com/plabayo/rama"
+repository = "https://github.com/strict-rs/rama"
 homepage = "https://ramaproxy.org"
 keywords = ["io", "async", "non-blocking", "service", "rama"]
 categories = [
@@ -301,6 +301,11 @@ x509-parser = { version = "0.18", default-features = false }
 yasna = { version = "0.6", default-features = false }
 zeroize = { version = "1", default-features = false, features = ["alloc"] }
 zstd = "0.14.5"
+h2-support = { path = "rama-http-core/tests/h2-support" }
+paste-test-suite = { version = "0", path = "rama-macros/tests/macros" }
+rama-dns-native-tests = { path = "rama-dns/tests/native" }
+renamed-rama = { package = "rama", path = "./", default-features = false }
+renamed-rama-core = { package = "rama-core", path = "rama-core" }
 
 [workspace.lints.rust]
 unreachable_pub = "deny"
@@ -697,7 +702,7 @@ bytes = { workspace = true, features = ["std"] }
 divan = { workspace = true }
 flate2 = { workspace = true }
 futures-channel = { workspace = true }
-h2-support = { path = "rama-http-core/tests/h2-support" }
+h2-support = { workspace = true }
 parking_lot = { workspace = true }
 pin-project-lite = { workspace = true }
 rand = { workspace = true }

@@ -85,7 +85,7 @@ serde_json = { workspace = true }
 
 # Local native fixtures are built only for development, never for consumers.
 [target.'cfg(all(target_os = "linux", target_env = "gnu"))'.dev-dependencies]
-rama-dns-native-tests = { path = "tests/native" }
+rama-dns-native-tests = { workspace = true }
 
 [lints]
 workspace = true

@@ -1,6 +1,6 @@
 [package]
 name = "paste-test-suite"
-license = "MIT OR Apache-2.0"
+license = { workspace = true }
 version = "0.0.0"
 authors = [
     "David Tolnay <dtolnay@gmail.com>",
