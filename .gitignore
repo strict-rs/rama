@@ -54,6 +54,7 @@ cov/
 /mutants.out.old/
 **/*.bk
 !/Cargo.lock
+!/stask/Cargo.lock
 .idea/
 .vscode/
 *.swp

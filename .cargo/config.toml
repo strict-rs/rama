@@ -14,7 +14,7 @@ term.verbose = false
 term.color   = "auto"
 
 # Repository-specific extensions live in the `stask` crate. `cargo stask x`
-# expands to `cargo run --package stask --quiet -- x`; standard workflows use
+# selects the independent runner by manifest path. Standard workflows use
 # the installed `template` binary instead.
 alias.stask   = ["run", "--manifest-path", "stask/Cargo.toml", "--target-dir", "target", "--quiet", "--"]
 

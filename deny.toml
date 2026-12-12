@@ -4,7 +4,7 @@ unused-ignored-advisory = "deny"
 
 [licenses]
 confidence-threshold = 0.93
-private = { ignore = true }
+private = { ignore = true, registries = ["strict"] }
 allow = [
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",
@@ -27,6 +27,10 @@ highlight = "all"
 skip-tree = []
 
 [sources]
+allow-registry = [
+  "https://cargo.snoogans.dev/api/v1/crates/",
+  "https://github.com/rust-lang/crates.io-index",
+]
 unknown-registry = "warn"
 unknown-git = "warn"
 allow-git = []
