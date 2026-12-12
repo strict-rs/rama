@@ -1,4 +1,4 @@
-schema-version = "0.4.0"
+schema-version = "0.4.2"
 
 [template]
 id = "rust-template"
@@ -10,4 +10,3 @@ branch = "main"
 
 [repository]
 stage = "upgrade"
-dependency-resolution = "registry"

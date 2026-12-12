@@ -4,17 +4,17 @@ use rama_core::error::{BoxError, ErrorContext as _};
 
 // Cargo cannot disable fallback dependencies when another backend is enabled.
 // Keep them acknowledged for its unused-dependency lint in those builds.
-#[cfg(any(feature = "aws-lc", feature = "ring"))]
+#[cfg(feature = "aws-lc")]
 use ::hmac as _;
-#[cfg(any(feature = "aws-lc", feature = "ring"))]
+#[cfg(feature = "aws-lc")]
 use rand as _;
 
 cfg_select! {
-    all(feature = "aws-lc", not(feature = "ring")) => {
-        use crate::dep::aws_lc_rs::{hmac::{self, Key}, rand::SystemRandom};
-    }
-    feature = "ring" => {
-        use crate::dep::ring::{hmac::{self, Key}, rand::SystemRandom};
+    feature = "aws-lc" => {
+        use crate::dep::aws_lc_rs::{
+            hmac::{self, Key},
+            rand::SystemRandom,
+        };
     }
     _ => {
         use ::hmac::{KeyInit as _, Mac as _};
@@ -34,7 +34,8 @@ cfg_select! {
                 match self {
                     Self::Sha256(_) => ds.field("algorithm", &"sha256"),
                     Self::Sha512(_) => ds.field("algorithm", &"sha512"),
-                }.finish()
+                }
+                .finish()
             }
         }
     }
@@ -42,8 +43,7 @@ cfg_select! {
 
 /// A reusable SHA-256 or SHA-512 HMAC key for signing and verifying messages.
 ///
-/// Uses `ring` when enabled, otherwise `aws-lc` when enabled, and RustCrypto
-/// when neither backend is enabled.
+/// Uses AWS-LC when enabled and RustCrypto otherwise.
 #[derive(Debug, Clone)]
 pub struct HmacSha2(Key);
 
@@ -51,9 +51,7 @@ impl HmacSha2 {
     /// Create an HMAC-SHA-256 key from a 32-byte secret.
     pub fn new_256(seed: &[u8; 32]) -> Self {
         cfg_select! {
-            any(feature = "aws-lc", feature = "ring") => {
-                Self(Key::new(hmac::HMAC_SHA256, seed))
-            }
+            feature = "aws-lc" => Self(Key::new(hmac::HMAC_SHA256, seed)),
             _ => {
                 // HMAC pads short keys to the hash block size.
                 let mut key = [0; 64];
@@ -70,14 +68,13 @@ impl HmacSha2 {
     /// Returns an error if random key generation fails.
     pub fn try_rand_256() -> Result<Self, BoxError> {
         cfg_select! {
-            any(feature = "aws-lc", feature = "ring") => {
-                Key::generate(hmac::HMAC_SHA256, &SystemRandom::new())
-                    .map(Self)
-                    .context("generate HMAC-SHA-256 key")
-            }
+            feature = "aws-lc" => Key::generate(hmac::HMAC_SHA256, &SystemRandom::new())
+                .map(Self)
+                .context("generate HMAC-SHA-256 key"),
             _ => {
                 let mut key = [0; 32];
-                rand::rngs::SysRng.try_fill_bytes(&mut key)
+                rand::rngs::SysRng
+                    .try_fill_bytes(&mut key)
                     .context("generate HMAC-SHA-256 key")?;
                 Ok(Self::new_256(&key))
             }
@@ -87,9 +84,7 @@ impl HmacSha2 {
     /// Create an HMAC-SHA-512 key from a 64-byte secret.
     pub fn new_512(seed: &[u8; 64]) -> Self {
         cfg_select! {
-            any(feature = "aws-lc", feature = "ring") => {
-                Self(Key::new(hmac::HMAC_SHA512, seed))
-            }
+            feature = "aws-lc" => Self(Key::new(hmac::HMAC_SHA512, seed)),
             _ => {
                 // HMAC pads short keys to the hash block size.
                 let mut key = [0; 128];
@@ -106,14 +101,13 @@ impl HmacSha2 {
     /// Returns an error if random key generation fails.
     pub fn try_rand_512() -> Result<Self, BoxError> {
         cfg_select! {
-            any(feature = "aws-lc", feature = "ring") => {
-                Key::generate(hmac::HMAC_SHA512, &SystemRandom::new())
-                    .map(Self)
-                    .context("generate HMAC-SHA-512 key")
-            }
+            feature = "aws-lc" => Key::generate(hmac::HMAC_SHA512, &SystemRandom::new())
+                .map(Self)
+                .context("generate HMAC-SHA-512 key"),
             _ => {
                 let mut key = [0; 64];
-                rand::rngs::SysRng.try_fill_bytes(&mut key)
+                rand::rngs::SysRng
+                    .try_fill_bytes(&mut key)
                     .context("generate HMAC-SHA-512 key")?;
                 Ok(Self::new_512(&key))
             }
@@ -127,35 +121,28 @@ impl HmacSha2 {
     /// Panics if `out.len()` does not equal [`Self::signature_len`].
     pub fn sign(&self, data: &[u8], out: &mut [u8]) {
         cfg_select! {
-            any(feature = "aws-lc", feature = "ring") => {
+            feature = "aws-lc" => {
                 out.copy_from_slice(hmac::sign(&self.0, data).as_ref());
             }
-            _ => {
-                match &self.0 {
-                    Key::Sha256(mac) => out.copy_from_slice(
-                        &mac.clone().chain_update(data).finalize().into_bytes()),
-                    Key::Sha512(mac) => out.copy_from_slice(
-                        &mac.clone().chain_update(data).finalize().into_bytes()),
+            _ => match &self.0 {
+                Key::Sha256(mac) => {
+                    out.copy_from_slice(&mac.clone().chain_update(data).finalize().into_bytes())
                 }
-            }
+                Key::Sha512(mac) => {
+                    out.copy_from_slice(&mac.clone().chain_update(data).finalize().into_bytes())
+                }
+            },
         }
     }
 
     /// Return the signature length in bytes: 32 for SHA-256 or 64 for SHA-512.
     pub fn signature_len(&self) -> usize {
         cfg_select! {
-            feature = "ring" => {
-                self.0.algorithm().digest_algorithm().output_len()
-            }
-            feature = "aws-lc" => {
-                self.0.algorithm().digest_algorithm().output_len
-            }
-            _ => {
-                match &self.0 {
-                    Key::Sha256(_) => 32,
-                    Key::Sha512(_) => 64,
-                }
-            }
+            feature = "aws-lc" => self.0.algorithm().digest_algorithm().output_len,
+            _ => match &self.0 {
+                Key::Sha256(_) => 32,
+                Key::Sha512(_) => 64,
+            },
         }
     }
 
@@ -166,16 +153,14 @@ impl HmacSha2 {
     /// Returns an error if the signature does not match or has an incorrect length.
     pub fn verify(&self, data: &[u8], signature: &[u8]) -> Result<(), BoxError> {
         cfg_select! {
-            any(feature = "aws-lc", feature = "ring") => {
-                hmac::verify(&self.0, data, signature)
-                    .context("HMAC verification failed")
+            feature = "aws-lc" => {
+                hmac::verify(&self.0, data, signature).context("HMAC verification failed")
             }
-            _ => {
-                match &self.0 {
-                    Key::Sha256(mac) => mac.clone().chain_update(data).verify_slice(signature),
-                    Key::Sha512(mac) => mac.clone().chain_update(data).verify_slice(signature),
-                }.context("HMAC verification failed")
+            _ => match &self.0 {
+                Key::Sha256(mac) => mac.clone().chain_update(data).verify_slice(signature),
+                Key::Sha512(mac) => mac.clone().chain_update(data).verify_slice(signature),
             }
+            .context("HMAC verification failed"),
         }
     }
 }
@@ -275,9 +260,6 @@ mod tests {
             assert!(error.to_string().contains("HMAC verification failed"));
             let source = error.source().expect("backend error is preserved");
             cfg_select! {
-                feature = "ring" => {
-                    assert!(source.is::<crate::dep::ring::error::Unspecified>());
-                }
                 feature = "aws-lc" => {
                     assert!(source.is::<crate::dep::aws_lc_rs::error::Unspecified>());
                 }

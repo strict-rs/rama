@@ -99,13 +99,13 @@ fn dns_matches(pattern: DomainRef<'_>, server_name: DomainRef<'_>) -> bool {
 
 #[cfg(test)]
 mod tests {
-    #[cfg(any(feature = "boring", feature = "aws-lc", feature = "ring"))]
+    #[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
     use rama_net::address::Domain;
 
     use super::*;
-    #[cfg(any(feature = "boring", feature = "aws-lc", feature = "ring"))]
+    #[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
     use crate::cert::{GeneratedServerAuthConfig, generate_server_auth};
-    #[cfg(any(feature = "aws-lc", feature = "ring"))]
+    #[cfg(feature = "aws-lc")]
     use crate::dep::rcgen::{CertificateParams, DistinguishedName, DnType, KeyPair, SanType};
 
     fn matches(pattern: &str, server_name: &str) -> bool {
@@ -136,7 +136,7 @@ mod tests {
     }
 
     #[test]
-    #[cfg(any(feature = "boring", feature = "aws-lc", feature = "ring"))]
+    #[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
     fn leaf_names_come_from_subject_alternative_names() {
         let (chain, _) = generate_server_auth(GeneratedServerAuthConfig::generated_ca_for(
             Domain::from_static("leaf.example.com"),
@@ -181,7 +181,7 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "aws-lc", feature = "ring"))]
+    #[cfg(feature = "aws-lc")]
     #[test]
     fn native_common_name_fallback_preserves_dns_identity() {
         let key = KeyPair::generate().unwrap();
@@ -205,7 +205,7 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "aws-lc", feature = "ring"))]
+    #[cfg(feature = "aws-lc")]
     #[test]
     fn native_common_name_fallback_depends_on_identity_san_presence() {
         let key = KeyPair::generate().unwrap();

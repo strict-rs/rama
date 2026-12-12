@@ -51,13 +51,10 @@ impl AeadKey for TokenAead {
     }
 }
 
-#[cfg(all(test, any(feature = "ring", feature = "aws-lc")))]
+#[cfg(all(test, feature = "aws-lc"))]
 mod tests {
     use super::*;
-    #[cfg(all(feature = "aws-lc", not(feature = "ring")))]
     use rama_crypto::dep::aws_lc_rs::hkdf as reference;
-    #[cfg(feature = "ring")]
-    use rama_crypto::dep::ring::hkdf as reference;
 
     #[test]
     fn tokens_are_interchangeable_between_providers() {

@@ -2,7 +2,10 @@
 
 #[cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "ring", feature = "aws-lc"))
+    all(
+        feature = "rustls",
+        any(feature = "aws-lc", feature = "rustls-openssl")
+    )
 ))]
 mod tcp;
 
@@ -12,7 +15,8 @@ mod tcp;
     feature = "tcp",
     any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "ring", feature = "aws-lc"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )
 ))]
 #[cfg(feature = "quic")]

@@ -1,6 +1,6 @@
 use std::sync::Arc;
 
-#[cfg(all(test, any(feature = "aws-lc", feature = "ring")))]
+#[cfg(all(test, any(feature = "aws-lc", feature = "openssl")))]
 use std::time::SystemTime;
 
 use moka::sync::Cache;
@@ -11,7 +11,7 @@ use rama_core::{
     extensions::{Extensions, ExtensionsRef},
     io::Io,
 };
-#[cfg(all(test, any(feature = "aws-lc", feature = "ring")))]
+#[cfg(all(test, any(feature = "aws-lc", feature = "openssl")))]
 use rama_crypto::cert::ensure_credential_valid_at;
 use rama_crypto::pki_types::CertificateDer;
 use rama_net::{
@@ -91,7 +91,7 @@ impl<S> TlsAcceptorService<S> {
         ///
         /// Tickets are encrypted under a key of this acceptor's shared configuration, so no
         /// other acceptor can resume them; clones of this service share it. Without the
-        /// `aws-lc` or `ring` feature, sessions are kept in a bounded in-memory cache instead.
+        /// `aws-lc` feature, sessions are kept in a bounded in-memory cache instead.
         /// Connections that override the TLS configuration are built per connection.
         /// Configurations with a modify hook or dynamic provider cannot resume sessions:
         /// their selected client verifier is unavailable for rechecking restored chains.
@@ -133,7 +133,7 @@ impl<S> TlsAcceptorService<S> {
 }
 
 /// Refuse a restored client certificate outside its validity period at `now`.
-#[cfg(all(test, any(feature = "aws-lc", feature = "ring")))]
+#[cfg(all(test, any(feature = "aws-lc", feature = "openssl")))]
 pub(super) fn ensure_currently_valid(
     leaf: &CertificateDer<'_>,
     now: SystemTime,
@@ -189,12 +189,9 @@ fn configure_resumption(config: &mut rustls::ServerConfig, enabled: bool) -> Res
         return Ok(());
     }
     // Stateless tickets when a ticket cipher is available; rustls's bounded cache otherwise.
-    #[cfg(any(feature = "aws-lc", feature = "ring"))]
+    #[cfg(feature = "aws-lc")]
     {
-        #[cfg(feature = "aws-lc")]
         let ticketer = rustls::crypto::aws_lc_rs::Ticketer::new();
-        #[cfg(not(feature = "aws-lc"))]
-        let ticketer = rustls::crypto::ring::Ticketer::new();
         config.ticketer = ticketer.context("rustls acceptor: create session ticket key")?;
         config.session_storage = Arc::new(NoServerSessionStorage {});
     }
@@ -338,7 +335,7 @@ where
 }
 
 #[cfg(test)]
-#[cfg(any(feature = "aws-lc", feature = "ring"))]
+#[cfg(any(feature = "aws-lc", feature = "openssl"))]
 mod tests {
     use std::{
         convert::Infallible,
@@ -360,23 +357,23 @@ mod tests {
     };
     use rama_crypto::{cert::generate_server_auth, pki_types::PrivatePkcs8KeyDer};
     use rama_net::tls::ServerName;
-    #[cfg(any(feature = "aws-lc", feature = "ring"))]
+    #[cfg(any(feature = "aws-lc", feature = "openssl"))]
     use rama_tls::server::ServerAuthData;
     use rama_tls::{
         client::parse_client_hello_handshake,
         server::{ClientVerifyMode, GeneratedServerAuthConfig, TlsClientVerify, TlsServerConfig},
     };
     use rama_utils::octets::kib;
-    #[cfg(any(feature = "aws-lc", feature = "ring"))]
+    #[cfg(any(feature = "aws-lc", feature = "openssl"))]
     use rcgen::{
         BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose,
         IsCa, Issuer, KeyPair,
     };
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, DuplexStream};
-    #[cfg(any(feature = "aws-lc", feature = "ring"))]
+    #[cfg(any(feature = "aws-lc", feature = "openssl"))]
     use tokio::{io::duplex, time::timeout};
 
-    #[cfg(any(feature = "aws-lc", feature = "ring"))]
+    #[cfg(any(feature = "aws-lc", feature = "openssl"))]
     use super::{RustlsTlsAcceptorConfig, rustls::HandshakeKind};
     use super::{
         SharedConfig, TlsAcceptorData, TlsAcceptorService, TlsStream, rustls,
@@ -385,20 +382,22 @@ mod tests {
             time_provider::TimeProvider,
         },
     };
-    #[cfg(any(feature = "aws-lc", feature = "ring"))]
+    #[cfg(any(feature = "aws-lc", feature = "openssl"))]
     use crate::dep::tokio_rustls::TlsConnector;
     use crate::server::{DynamicConfigProvider, RustlsDynamicConfig, RustlsServerConfigExt as _};
 
     #[test]
     fn concurrent_first_connections_build_the_shared_config_once() {
-        crate::ensure_default_crypto_provider();
         let (chain, key) = generate_server_auth(GeneratedServerAuthConfig::default()).unwrap();
-        let config = Arc::new(
-            rustls::ServerConfig::builder()
-                .with_no_client_auth()
-                .with_single_cert(chain, key)
-                .unwrap(),
-        );
+        let config = crate::default_crypto_provider()
+            .and_then(|provider| {
+                Ok(rustls::ServerConfig::builder_with_provider(provider)
+                    .with_safe_default_protocol_versions()?
+                    .with_no_client_auth()
+                    .with_single_cert(chain, key)?)
+            })
+            .map(Arc::new)
+            .unwrap();
         let shared = Arc::new(SharedConfig::default());
         let builds = Arc::new(AtomicUsize::new(0));
         let start = Arc::new(Barrier::new(8));
@@ -440,17 +439,17 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "aws-lc", feature = "ring"))]
+    #[cfg(any(feature = "aws-lc", feature = "openssl"))]
     #[tokio::test]
-    async fn dynamic_selection_retains_the_native_name_when_observation_rejects_sni() {
-        crate::ensure_default_crypto_provider();
-        let client = rustls::ClientConfig::builder()
+    async fn dynamic_selection_retains_the_native_name_when_observation_rejects_sni()
+    -> Result<(), BoxError> {
+        let client = rustls::ClientConfig::builder_with_provider(crate::default_crypto_provider()?)
+            .with_safe_default_protocol_versions()?
             .with_root_certificates(RootCertStore::empty())
             .with_no_client_auth();
-        let mut client =
-            ClientConnection::new(Arc::new(client), "selection.test".try_into().unwrap()).unwrap();
+        let mut client = ClientConnection::new(Arc::new(client), "selection.test".try_into()?)?;
         let mut wire = Vec::new();
-        client.write_tls(&mut wire).unwrap();
+        client.write_tls(&mut wire)?;
         for received in ["selection.test", "2001:db8::1234"] {
             let mut wire = wire.clone();
             let name = wire
@@ -493,6 +492,7 @@ mod tests {
                 assert_eq!(name.get(), Some(&ServerName::parse(received)));
             }
         }
+        Ok(())
     }
 
     #[derive(Debug)]
@@ -506,34 +506,34 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "aws-lc", feature = "ring"))]
+    #[cfg(any(feature = "aws-lc", feature = "openssl"))]
     #[tokio::test]
     async fn resumed_client_auth_uses_the_verified_path_and_configured_clock() {
         check_client_auth_resumption(0).await;
     }
 
-    #[cfg(any(feature = "aws-lc", feature = "ring"))]
+    #[cfg(any(feature = "aws-lc", feature = "openssl"))]
     #[tokio::test]
     async fn dynamic_client_auth_configs_do_not_resume_authenticated_sessions() {
         check_client_auth_resumption(1).await;
     }
 
-    #[cfg(any(feature = "aws-lc", feature = "ring"))]
+    #[cfg(any(feature = "aws-lc", feature = "openssl"))]
     #[tokio::test]
     async fn modified_client_auth_configs_do_not_resume_authenticated_sessions() {
         check_client_auth_resumption(2).await;
     }
 
-    #[cfg(any(feature = "aws-lc", feature = "ring"))]
+    #[cfg(any(feature = "aws-lc", feature = "openssl"))]
     #[tokio::test]
     async fn resumed_client_auth_retains_the_policy_selected_before_the_handshake() {
         check_client_auth_resumption(3).await;
     }
 
-    #[cfg(any(feature = "aws-lc", feature = "ring"))]
+    #[cfg(any(feature = "aws-lc", feature = "openssl"))]
     struct FixedConfig(Arc<rustls::ServerConfig>);
 
-    #[cfg(any(feature = "aws-lc", feature = "ring"))]
+    #[cfg(any(feature = "aws-lc", feature = "openssl"))]
     impl DynamicConfigProvider for FixedConfig {
         async fn get_config(
             &self,
@@ -544,12 +544,11 @@ mod tests {
         }
     }
 
-    #[cfg(any(feature = "aws-lc", feature = "ring"))]
+    #[cfg(any(feature = "aws-lc", feature = "openssl"))]
     async fn check_client_auth_resumption(selection: u8) {
         let dynamic = selection == 1;
         let modified = selection == 2;
         let mutate = selection == 3;
-        crate::ensure_default_crypto_provider();
         let mut root_params = CertificateParams::default();
         root_params.distinguished_name = DistinguishedName::new();
         root_params
@@ -586,18 +585,6 @@ mod tests {
             generate_server_auth(GeneratedServerAuthConfig::default()).unwrap();
         let mut roots = RootCertStore::empty();
         roots.add(server_chain.last().unwrap().clone()).unwrap();
-        let client = rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_client_auth_cert(
-                vec![
-                    leaf.der().clone(),
-                    intermediate.der().clone(),
-                    root.der().clone(),
-                ],
-                PrivatePkcs8KeyDer::from(leaf_key.serialize_der()).into(),
-            )
-            .unwrap();
-        let client = TlsConnector::from(Arc::new(client));
         let config = TlsServerConfig::new()
             .with_client_verify(ClientVerifyMode::ClientAuth(vec![root.der().clone()]))
             .with_server_auth(ServerAuthData {
@@ -629,6 +616,21 @@ mod tests {
         let super::ServerConfig::Stored(stored) = &acceptor_data.server_config else {
             panic!("a static configuration is stored");
         };
+        let client =
+            rustls::ClientConfig::builder_with_provider(Arc::clone(stored.crypto_provider()))
+                .with_safe_default_protocol_versions()
+                .and_then(|builder| {
+                    builder.with_root_certificates(roots).with_client_auth_cert(
+                        vec![
+                            leaf.der().clone(),
+                            intermediate.der().clone(),
+                            root.der().clone(),
+                        ],
+                        PrivatePkcs8KeyDer::from(leaf_key.serialize_der()).into(),
+                    )
+                })
+                .unwrap();
+        let client = TlsConnector::from(Arc::new(client));
         let mut native = (**stored).clone();
         native.time_provider = clock.clone();
         super::configure_resumption(&mut native, true).unwrap();

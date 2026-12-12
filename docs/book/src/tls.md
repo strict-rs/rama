@@ -15,7 +15,13 @@ Rama has two TLS backends:
 | Backend | Feature | Module |
 | --- | --- | --- |
 | BoringSSL | `boring` | [`rama::tls::boring`](https://ramaproxy.org/docs/rama/tls/boring/index.html) |
-| Rustls | `rustls`, with `aws-lc` or `ring` as crypto provider | [`rama::tls::rustls`](https://ramaproxy.org/docs/rama/tls/rustls/index.html) |
+| Rustls | `rustls-aws-lc` or `rustls-openssl`; over TCP also `rustls` with your own crypto provider | [`rama::tls::rustls`](https://ramaproxy.org/docs/rama/tls/rustls/index.html) |
+
+`rustls-openssl` uses vendored OpenSSL for Rustls, certificate generation, QUIC address tokens and Retry integrity. `rustls-aws-lc` uses AWS-LC for the same operations and takes precedence when both Rustls profiles are enabled. Rama's provider-free symmetric helpers use RustCrypto.
+
+Both profiles prefer the hybrid `X25519MLKEM768` group for TLS 1.3 key exchange. The negotiated group depends on peer capabilities, and certificate signing uses the configured certificate key.
+
+The separate `acme` feature requires AWS-LC for ACME signing and certificate requests.
 
 Both are configured with the backend-neutral [`TlsClientConfig`] and
 [`TlsServerConfig`]
@@ -28,7 +34,7 @@ Settings that only one backend supports go through its extension traits
 counterparts).
 
 BoringSSL also offers what browser emulation needs, such as precise ClientHello control,
-certificate compression and Encrypted Client Hello. Rustls is a pure Rust option.
+certificate compression and Encrypted Client Hello.
 The backend-neutral types also cover ClientHello parsing and peeking, JA3/JA4 fingerprints
 and NSS keylog files, so a proxy can accept with one backend and connect with the other.
 

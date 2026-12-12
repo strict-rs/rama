@@ -501,7 +501,7 @@ pub(crate) fn reset_token(key: &HmacSha2, id: ConnectionId) -> ResetToken {
 }
 
 #[cfg(test)]
-#[cfg(any(feature = "boring", feature = "aws-lc", feature = "ring"))]
+#[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
 mod test {
     use super::*;
     use crate::proto::{

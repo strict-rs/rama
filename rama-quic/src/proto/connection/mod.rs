@@ -3,7 +3,8 @@ use crate::proto::Peer;
     any(fuzzing, test),
     any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )
 ))]
 mod datagram_sequence;
@@ -11,7 +12,8 @@ mod datagram_sequence;
     any(fuzzing, test),
     any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )
 ))]
 mod fuzz_pair;
@@ -19,7 +21,8 @@ mod fuzz_pair;
     any(fuzzing, test),
     any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )
 ))]
 mod token_sequence;
@@ -27,7 +30,8 @@ mod token_sequence;
     fuzzing,
     any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )
 ))]
 pub use datagram_sequence::datagram_sequence;
@@ -35,7 +39,8 @@ pub use datagram_sequence::datagram_sequence;
     fuzzing,
     any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )
 ))]
 pub use token_sequence::token_sequence;
@@ -126,7 +131,8 @@ pub(crate) use preferred::PreferredAddressState;
     test,
     any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )
 ))]
 pub(crate) use streams::StreamResourceUsage;

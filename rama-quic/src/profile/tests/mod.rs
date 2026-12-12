@@ -8,7 +8,7 @@
     reason = "a test's fixtures fail the test by panicking"
 )]
 
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 use std::assert_matches;
 use std::{
     cell::Cell,
@@ -526,7 +526,7 @@ fn boring_client(identity: &rama_tls::server::ServerAuthData) -> ClientConfig {
     .unwrap()
 }
 
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 #[test]
 fn the_firefox_profile_is_refused_on_a_rustls_client() {
     let identity = crate::test_helpers::identity();
@@ -687,7 +687,7 @@ fn passive_initial_keys_need_no_boring_server_identity() {
     verify_passive_provider(&crate::tls::BoringTlsProvider::new());
 }
 
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 #[test]
 fn passive_initial_keys_need_no_rustls_server_identity() {
     verify_passive_provider(&crate::tls::RustlsTlsProvider::new(

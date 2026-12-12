@@ -38,7 +38,8 @@ pub mod test_utils;
     test,
     any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )
 ))]
 mod test_helpers;
@@ -57,7 +58,7 @@ pub mod telemetry;
 
 // Engine types that are part of the public transport API. The runtime facade
 // (endpoints, connections, streams) is Rama-owned and lives in `driver`.
-#[cfg(any(feature = "aws-lc", feature = "ring", feature = "boring"))]
+#[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
 pub use proto::AddressTokenKey;
 pub use proto::{
     AckFrequencyConfig, AdmissionConfig, BloomTokenLog, Chunk, ClientConfig, ClosedStream,
@@ -129,6 +130,6 @@ pub use driver::{
 
 #[cfg(fuzzing)]
 pub mod fuzzing {
-    //! Byte-oriented entry points for the workspace fuzz targets.
+    //! Byte-oriented entry points for the fuzz targets.
     pub use crate::proto::fuzzing::*;
 }

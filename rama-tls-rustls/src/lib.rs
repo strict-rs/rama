@@ -145,29 +145,53 @@ mod type_conversion;
 #[cfg(test)]
 mod tests;
 
-#[cfg(all(feature = "aws-lc", feature = "ring"))]
-fn ensure_default_crypto_provider() {
-    use std::sync::Once;
+/// Resolve the provider for a native configuration built without an explicit provider.
+fn default_crypto_provider()
+-> Result<std::sync::Arc<rustls::crypto::CryptoProvider>, rama_core::error::BoxError> {
+    #[cfg(all(feature = "openssl", not(feature = "aws-lc")))]
+    {
+        use std::sync::{Arc, LazyLock};
 
-    static INSTALL_DEFAULT_PROVIDER: Once = Once::new();
+        use rama_core::error::{BoxError, BoxErrorExt as _};
+        use rustls::{NamedGroup, crypto::CryptoProvider};
 
-    INSTALL_DEFAULT_PROVIDER.call_once(|| {
-        if let Err(provider) = rustls::crypto::aws_lc_rs::default_provider().install_default() {
-            rama_core::telemetry::tracing::debug!(
-                ?provider,
-                "rama-tls-rustls: failed to install aws-lc as the default rustls crypto provider"
-            );
+        static PROVIDER: LazyLock<Arc<CryptoProvider>> =
+            LazyLock::new(|| Arc::new(rustls_openssl::default_provider()));
+        if !PROVIDER
+            .kx_groups
+            .iter()
+            .any(|group| group.name() == NamedGroup::X25519MLKEM768)
+        {
+            return Err(BoxError::from_static_str(
+                "Rustls OpenSSL provider requires X25519MLKEM768 (OpenSSL 3.5 or newer)",
+            ));
         }
-    });
-}
+        Ok(Arc::clone(&PROVIDER))
+    }
+    #[cfg(any(feature = "aws-lc", not(feature = "openssl")))]
+    {
+        use rama_core::error::ErrorContext as _;
+        use rustls::crypto::CryptoProvider;
 
-#[cfg(not(all(feature = "aws-lc", feature = "ring")))]
-fn ensure_default_crypto_provider() {}
+        #[cfg(feature = "aws-lc")]
+        if CryptoProvider::get_default().is_none() {
+            // A concurrent installer may win. Use the provider that was actually installed.
+            _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+        }
+        CryptoProvider::get_default().cloned().context(
+            "install a process-wide Rustls crypto provider or enable a Rama Rustls provider",
+        )
+    }
+}
 
 pub mod dep {
     //! Dependencies for rama rustls modules.
     //!
     //! Exported for your convenience.
+
+    /// The OpenSSL provider for Rustls.
+    #[cfg(feature = "openssl")]
+    pub use rustls_openssl;
 
     pub mod rustls {
         //! Re-export of the [`rustls`] and  [`tokio-rustls`] crates.

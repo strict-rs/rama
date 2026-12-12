@@ -3,7 +3,7 @@ name: CI
 env:
   CARGO_TERM_COLOR: always
   RUST_TOOLCHAIN: stable
-  RUST_TOOLCHAIN_MSRV: 1.97.0
+  RUST_TOOLCHAIN_MSRV: 1.100.1
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_TEST_DEBUG: 0
   SEGMENT_DOWNLOAD_TIMEOUT_MINS: 5
@@ -52,9 +52,11 @@ jobs:
         with:
           tool: just
       - name: check
-        run: just check
+        run: |
+          just check
+          just check-harness
       - name: check fuzz targets
-        run: RUSTFLAGS="${RUSTFLAGS} --cfg fuzzing" cargo check -p rama-fuzz --all-targets
+        run: RUSTFLAGS="${RUSTFLAGS} --cfg fuzzing" cargo check --manifest-path fuzz/Cargo.toml --all-targets --locked
 
   precheck-docs:
     permissions:
@@ -121,7 +123,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        toolchain: [stable, "1.97.0"]
+        toolchain: [stable, "1.100.1"]
     env:
       RUSTUP_TOOLCHAIN: ${{ matrix.toolchain }}
     steps:
@@ -193,7 +195,7 @@ jobs:
       fail-fast: false
       matrix:
         toolchain:
-          - 1.97.0 # MSRV
+          - 1.100.1 # MSRV
           - stable
         os:
           - ubuntu-latest
@@ -202,9 +204,9 @@ jobs:
         exclude:
           # MSRV clippy is not OS-specific and Linux covers MSRV compilation, so
           # the macOS and Windows MSRV cells run in CI (daily platforms) instead.
-          - toolchain: 1.97.0
+          - toolchain: 1.100.1
             os: macos-latest
-          - toolchain: 1.97.0
+          - toolchain: 1.100.1
             os: windows-latest
     runs-on: ${{ matrix.os }}
     concurrency:
@@ -700,19 +702,19 @@ jobs:
             toolchain: stable
             backends: boring
           - os: ubuntu-latest
-            toolchain: "1.97.0"
+            toolchain: "1.100.1"
             backends: boring
           - os: ubuntu-latest
             toolchain: stable
-            backends: rustls-ring
+            backends: rustls-openssl
           - os: ubuntu-latest
             toolchain: stable
             backends: rustls-aws-lc
           - os: ubuntu-latest
-            toolchain: "1.97.0"
-            backends: rustls-ring
+            toolchain: "1.100.1"
+            backends: rustls-openssl
           - os: ubuntu-latest
-            toolchain: "1.97.0"
+            toolchain: "1.100.1"
             backends: rustls-aws-lc
           # Non-Linux provider combinations run in the daily workflow.
     steps:
@@ -807,7 +809,7 @@ jobs:
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'boring' && matrix.os == 'ubuntu-latest' && matrix.toolchain == 'stable' }}
         shell: bash
         run: |
-          for features in ring aws-lc ring,aws-lc rustls boring,rustls boring,ring boring,aws-lc boring,ring,aws-lc boring,rustls,ring boring,rustls,aws-lc rustls,ring,aws-lc boring,rustls,ring,aws-lc; do
+          for features in aws-lc boring,aws-lc rustls-openssl rustls-aws-lc boring,rustls-openssl boring,rustls-aws-lc rustls-openssl,rustls-aws-lc boring,rustls-openssl,rustls-aws-lc; do
             just rama-quic/qa-backend "$features"
           done
       # Independent steps keep collecting failures without combining backend features.
@@ -862,91 +864,91 @@ jobs:
         env:
           PYTHON: ${{ github.workspace }}/rama-quic/e2e/aioquic-interop/.venv/${{ runner.os == 'Windows' && 'Scripts/python.exe' || 'bin/python' }}
         run: just rama-quic/qa-interop-runner boring
-      - name: Isolated QUIC library tests and lints (rustls-ring)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-ring' }}
-        run: just rama-quic/qa-backend rustls,ring
-      - name: Isolated crypto tests (rustls-ring)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-ring' }}
-        run: cargo test -p rama-crypto --no-default-features --features ring --locked
-      - name: QUIC examples (rustls-ring)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-ring' }}
-        run: cargo test -p rama-examples --no-default-features --features quic,rustls,ring --test integration quic_ --locked -- --include-ignored
-      - name: HTTP/3 streaming and pool integration (rustls-ring)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-ring' }}
+      - name: Isolated QUIC library tests and lints (rustls-openssl)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-openssl' }}
+        run: just rama-quic/qa-backend rustls-openssl
+      - name: Isolated crypto tests (rustls-openssl)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-openssl' }}
+        run: cargo test -p rama-crypto --no-default-features --features aws-lc --locked
+      - name: QUIC examples (rustls-openssl)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-openssl' }}
+        run: cargo test -p rama-examples --no-default-features --features quic,rustls-openssl --test integration quic_ --locked -- --include-ignored
+      - name: HTTP/3 streaming and pool integration (rustls-openssl)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-openssl' }}
         run: >-
-          cargo test -p rama-examples --no-default-features --features http-full,rustls,ring --test integration http3_client_server:: --locked -- --include-ignored
-      - name: HTTP client protocol and TLS reuse behavior (rustls-ring)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-ring' }}
+          cargo test -p rama-examples --no-default-features --features http-full,rustls-openssl --test integration http3_client_server:: --locked -- --include-ignored
+      - name: HTTP client protocol and TLS reuse behavior (rustls-openssl)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-openssl' }}
         run: >-
-          cargo test -p rama --no-default-features --features http-full,rustls,ring --test http-core http_service:: --locked
-      - name: Concurrent QUIC transfers (rustls-ring)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-ring' }}
-        run: cargo test -p rama-quic --no-default-features --features rustls,ring --test many_connections --locked -- --include-ignored
-      - name: QUIC receive-window stress (rustls-ring)
+          cargo test -p rama --no-default-features --features http-full,rustls-openssl --test http-core http_service:: --locked
+      - name: Concurrent QUIC transfers (rustls-openssl)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-openssl' }}
+        run: cargo test -p rama-quic --no-default-features --features rustls-openssl --test many_connections --locked -- --include-ignored
+      - name: QUIC receive-window stress (rustls-openssl)
         timeout-minutes: 15
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-ring' && matrix.os == 'ubuntu-latest' && matrix.toolchain == 'stable' }}
-        run: just rama-quic/qa-stress-backend rustls,ring
-      - name: QUIC benchmark (rustls-ring)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-ring' }}
-        run: cargo check --bench quic_transport --no-default-features --features quic,rustls,ring --locked
-      - name: QUIC dial9 (rustls-ring)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-ring' && matrix.os == 'ubuntu-latest' && matrix.toolchain == 'stable' }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-openssl' && matrix.os == 'ubuntu-latest' && matrix.toolchain == 'stable' }}
+        run: just rama-quic/qa-stress-backend rustls-openssl
+      - name: QUIC benchmark (rustls-openssl)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-openssl' }}
+        run: cargo check --bench quic_transport --no-default-features --features quic,rustls-openssl --locked
+      - name: QUIC dial9 (rustls-openssl)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-openssl' && matrix.os == 'ubuntu-latest' && matrix.toolchain == 'stable' }}
         env:
           RUSTFLAGS: --cfg tokio_unstable -D warnings
         run: |
-          cargo test -p rama-quic --no-default-features --features dial9,rustls,ring --lib dial9 --locked
-          cargo test -p rama-quic --no-default-features --features dial9,rustls,ring --test dial9_runtime --locked
-      - name: Shared scenario library (rustls-ring)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-ring' }}
-        run: just rama-quic/qa-interop-common rustls-ring
-      - name: Quinn interoperability (rustls-ring)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-ring' }}
-        run: just rama-quic/qa-interop-quinn rustls-ring
-      - name: quiche interoperability (rustls-ring)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-ring' }}
-        run: just rama-quic/qa-interop-quiche rustls-ring
-      - name: aioquic interoperability (rustls-ring)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-ring' }}
-        run: just rama-quic/qa-interop-aioquic rustls-ring
-      - name: Runner endpoint and result gates (rustls-ring)
-        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-ring' }}
+          cargo test -p rama-quic --no-default-features --features dial9,rustls-openssl --lib dial9 --locked
+          cargo test -p rama-quic --no-default-features --features dial9,rustls-openssl --test dial9_runtime --locked
+      - name: Shared scenario library (rustls-openssl)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-openssl' }}
+        run: just rama-quic/qa-interop-common rustls-openssl
+      - name: Quinn interoperability (rustls-openssl)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-openssl' }}
+        run: just rama-quic/qa-interop-quinn rustls-openssl
+      - name: quiche interoperability (rustls-openssl)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-openssl' }}
+        run: just rama-quic/qa-interop-quiche rustls-openssl
+      - name: aioquic interoperability (rustls-openssl)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-openssl' }}
+        run: just rama-quic/qa-interop-aioquic rustls-openssl
+      - name: Runner endpoint and result gates (rustls-openssl)
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-openssl' }}
         env:
           PYTHON: ${{ github.workspace }}/rama-quic/e2e/aioquic-interop/.venv/${{ runner.os == 'Windows' && 'Scripts/python.exe' || 'bin/python' }}
-        run: just rama-quic/qa-interop-runner rustls-ring
+        run: just rama-quic/qa-interop-runner rustls-openssl
       - name: Isolated QUIC library tests and lints (rustls-aws-lc)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-aws-lc' }}
-        run: just rama-quic/qa-backend rustls,aws-lc
+        run: just rama-quic/qa-backend rustls-aws-lc
       - name: Isolated crypto tests (rustls-aws-lc)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-aws-lc' }}
         run: cargo test -p rama-crypto --no-default-features --features aws-lc --locked
       - name: QUIC examples (rustls-aws-lc)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-aws-lc' }}
-        run: cargo test -p rama-examples --no-default-features --features quic,rustls,aws-lc --test integration quic_ --locked -- --include-ignored
+        run: cargo test -p rama-examples --no-default-features --features quic,rustls-aws-lc --test integration quic_ --locked -- --include-ignored
       - name: HTTP/3 streaming and pool integration (rustls-aws-lc)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-aws-lc' }}
         run: >-
-          cargo test -p rama-examples --no-default-features --features http-full,rustls,aws-lc --test integration http3_client_server:: --locked -- --include-ignored
+          cargo test -p rama-examples --no-default-features --features http-full,rustls-aws-lc --test integration http3_client_server:: --locked -- --include-ignored
       - name: HTTP client protocol and TLS reuse behavior (rustls-aws-lc)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-aws-lc' }}
         run: >-
-          cargo test -p rama --no-default-features --features http-full,rustls,aws-lc --test http-core http_service:: --locked
+          cargo test -p rama --no-default-features --features http-full,rustls-aws-lc --test http-core http_service:: --locked
       - name: Concurrent QUIC transfers (rustls-aws-lc)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-aws-lc' }}
-        run: cargo test -p rama-quic --no-default-features --features rustls,aws-lc --test many_connections --locked -- --include-ignored
+        run: cargo test -p rama-quic --no-default-features --features rustls-aws-lc --test many_connections --locked -- --include-ignored
       - name: QUIC receive-window stress (rustls-aws-lc)
         timeout-minutes: 15
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-aws-lc' && matrix.os == 'ubuntu-latest' && matrix.toolchain == 'stable' }}
-        run: just rama-quic/qa-stress-backend rustls,aws-lc
+        run: just rama-quic/qa-stress-backend rustls-aws-lc
       - name: QUIC benchmark (rustls-aws-lc)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-aws-lc' }}
-        run: cargo check --bench quic_transport --no-default-features --features quic,rustls,aws-lc --locked
+        run: cargo check --bench quic_transport --no-default-features --features quic,rustls-aws-lc --locked
       - name: QUIC dial9 (rustls-aws-lc)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-aws-lc' && matrix.os == 'ubuntu-latest' && matrix.toolchain == 'stable' }}
         env:
           RUSTFLAGS: --cfg tokio_unstable -D warnings
         run: |
-          cargo test -p rama-quic --no-default-features --features dial9,rustls,aws-lc --lib dial9 --locked
-          cargo test -p rama-quic --no-default-features --features dial9,rustls,aws-lc --test dial9_runtime --locked
+          cargo test -p rama-quic --no-default-features --features dial9,rustls-aws-lc --lib dial9 --locked
+          cargo test -p rama-quic --no-default-features --features dial9,rustls-aws-lc --test dial9_runtime --locked
       - name: Shared scenario library (rustls-aws-lc)
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && matrix.backends == 'rustls-aws-lc' }}
         run: just rama-quic/qa-interop-common rustls-aws-lc
@@ -971,7 +973,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        toolchain: [stable, "1.97.0"]
+        toolchain: [stable, "1.100.1"]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     needs: [precheck-rust, precheck-docs, precheck-fmt, meta-lints]
@@ -1053,7 +1055,7 @@ jobs:
         run: |
           set -o pipefail
           failed=0
-          for backend in boring rustls-ring rustls-aws-lc; do
+          for backend in boring rustls-openssl rustls-aws-lc; do
             just examples/tests/http3-interop "$RUNNER_TEMP/masque-interop-peer" "$backend" 2>&1 \
               | tee "$RUNNER_TEMP/http3-interop-$backend.log" || failed=1
           done
@@ -1067,7 +1069,7 @@ jobs:
         run: |
           set -o pipefail
           failed=0
-          for backend in boring rustls-ring rustls-aws-lc; do
+          for backend in boring rustls-openssl rustls-aws-lc; do
             just examples/tests/connect-ip-interop "$RUNNER_TEMP/connect-ip-peer" "$backend" 2>&1 \
               | tee "$RUNNER_TEMP/connect-ip-interop-$backend.log" || failed=1
           done
@@ -1092,7 +1094,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        backend: [boring, rustls-ring, rustls-aws-lc]
+        backend: [boring, rustls-openssl, rustls-aws-lc]
         group: [core, paths, loss]
     # The distro provides tshark >=4.5, without depending on a Launchpad PPA.
     runs-on: ubuntu-26.04

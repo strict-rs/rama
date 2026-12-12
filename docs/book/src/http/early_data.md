@@ -66,7 +66,7 @@ backend can sit behind an early-data-aware H3 front end.
 cargo run -p rama-examples --bin http_early_data --features http-full,boring
 ```
 
-Use `http-full,rustls,ring` for Rustls. Add `-- --incapable-origin` to make the
+Use `http-full,rustls-openssl` for Rustls. Add `-- --incapable-origin` to make the
 gateway wait instead of forwarding early. If the handshake wins the race, no
 425 recovery is needed.
 

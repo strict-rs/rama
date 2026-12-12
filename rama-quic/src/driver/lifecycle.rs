@@ -148,7 +148,8 @@ impl Lifecycle {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn pending_submissions(&self) -> usize {
@@ -161,7 +162,8 @@ impl Lifecycle {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn set_submit_hook(&self, hook: Option<Arc<dyn Fn() + Send + Sync>>) {
@@ -172,7 +174,8 @@ impl Lifecycle {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn set_submit_wrapper(&self, wrapper: Option<SubmitWrapper>) {

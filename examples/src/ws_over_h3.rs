@@ -3,12 +3,12 @@
 //! The server enables Extended CONNECT and routes `CONNECT /echo` to a WebSocket echo
 //! service; the client bootstraps the socket with `:protocol websocket` over QUIC.
 //!
-//! Run with `--features http-full,rustls,ring` (or `http-full,boring`), supplying a PEM
+//! Run with `--features http-full,rustls-openssl` (or `http-full,boring`), supplying a PEM
 //! certificate/key for the server and its trusted CA for the client:
 //!
 //! ```sh
-//! cargo run -p rama-examples --bin ws_over_h3 --features http-full,rustls,ring -- server --cert cert.pem --key key.pem
-//! cargo run -p rama-examples --bin ws_over_h3 --features http-full,rustls,ring -- client --ca cert.pem --url wss://localhost:4433/echo --message hello
+//! cargo run -p rama-examples --bin ws_over_h3 --features http-full,rustls-openssl -- server --cert cert.pem --key key.pem
+//! cargo run -p rama-examples --bin ws_over_h3 --features http-full,rustls-openssl -- client --ca cert.pem --url wss://localhost:4433/echo --message hello
 //! ```
 //!
 //! The client sends each message, prints the echo and completes the close handshake.

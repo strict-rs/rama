@@ -96,16 +96,21 @@ struct Fixture {
 }
 
 fn fixture(origin: Origin) -> Fixture {
-    // Both the connector and the origin use the process default provider.
-    let _installed = aws_lc_rs::default_provider().install_default();
+    let provider = aws_lc_rs::default_provider();
+    // Rama's connector uses the process default. Give the native origin the same backend.
+    let _installed = provider.clone().install_default();
     let (cert_chain, private_key) =
         generate_server_auth(GeneratedServerAuthConfig::default()).unwrap();
     let anchor = cert_chain.last().unwrap().clone();
     let dial = match origin {
         Origin::Rustls => Dial::Rustls(TlsAcceptor::from(Arc::new(
-            ServerConfig::builder()
-                .with_no_client_auth()
-                .with_single_cert(cert_chain, private_key)
+            ServerConfig::builder_with_provider(Arc::new(provider))
+                .with_safe_default_protocol_versions()
+                .and_then(|builder| {
+                    builder
+                        .with_no_client_auth()
+                        .with_single_cert(cert_chain, private_key)
+                })
                 .unwrap(),
         ))),
         Origin::Rama => Dial::Rama(Arc::new(

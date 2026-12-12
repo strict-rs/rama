@@ -413,7 +413,7 @@ fn observation_accept_configuration_controls_retention() {
 }
 
 // The Boring provider limits the Initial handshake flight to 16 KiB.
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 #[test]
 fn observation_client_hello_limit_above_sixteen_kib_is_honored() {
     let mut server =

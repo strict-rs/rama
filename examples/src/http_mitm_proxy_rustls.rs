@@ -42,13 +42,13 @@
 //! # Run the example
 //!
 //! ```sh
-//! cargo run -p rama-examples --bin http_mitm_proxy_rustls --features=http-full,rustls,aws-lc
+//! cargo run -p rama-examples --bin http_mitm_proxy_rustls --features=http-full,rustls-aws-lc
 //! ```
 //!
-//! or if you prefer ring instead:
+//! or to use the OpenSSL provider:
 //!
 //! ```sh
-//! cargo run -p rama-examples --bin http_mitm_proxy_rustls --features=http-full,rustls,ring
+//! cargo run -p rama-examples --bin http_mitm_proxy_rustls --features=http-full,rustls-openssl
 //! ```
 //!
 //! # Expected output

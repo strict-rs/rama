@@ -1112,7 +1112,8 @@ mod tests {
 
     #[cfg(any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     ))]
     #[test]
     fn off_path_challenges_in_one_packet_share_amplification_credit() {
@@ -1149,7 +1150,8 @@ mod tests {
 
     #[cfg(any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     ))]
     #[test]
     fn off_path_responses_respect_their_own_receive_credit() {

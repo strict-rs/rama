@@ -421,7 +421,8 @@ fn invalid_receive_length_returns_error_instead_of_indexing_past_buffer() {
 
 #[cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 #[test]
 fn stateless_response_uses_actual_local_address_not_original_destination() {
@@ -605,7 +606,8 @@ fn response_queued_between_polls_wakes_the_endpoint() {
 
 #[cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 pub(super) fn version_negotiation_probe() -> Vec<u8> {
     let mut packet = vec![
@@ -617,7 +619,8 @@ pub(super) fn version_negotiation_probe() -> Vec<u8> {
 
 #[cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 #[test]
 fn saturated_endpoint_budget_drops_packets_before_engine_work() {
@@ -727,7 +730,8 @@ fn refused_stateless_response_keeps_the_endpoint_driver_running() {
 /// silently substituted default source.
 #[cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 #[test]
 fn unsupported_required_source_fails_the_response_without_substitution_or_endpoint_loss() {
@@ -1984,23 +1988,27 @@ async fn receive_queue_limits_must_hold_one_datagram_and_one_attempt() {
 // These suites establish real TLS connections.
 #[cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 mod construction;
 #[cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 mod lifecycle;
 #[cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 mod preferred;
 
 #[cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 mod spin;
 

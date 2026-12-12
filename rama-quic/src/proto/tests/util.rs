@@ -18,14 +18,14 @@ use rama_core::{
 };
 use rama_crypto::pki_types::{CertificateDer, PrivateKeyDer};
 use rama_quic_proto::{StreamId, Version, packet};
-#[cfg(not(all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))))]
+#[cfg(not(any(feature = "rustls-aws-lc", feature = "rustls-openssl")))]
 use rama_tls_boring::client::BoringClientConfigExt;
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 use rama_tls_rustls::dep::rustls::{self, KeyLogFile, client::WebPkiServerVerifier};
 
-#[cfg(not(all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))))]
+#[cfg(not(any(feature = "rustls-aws-lc", feature = "rustls-openssl")))]
 use super::crypto::boring::{QuicClientConfig, QuicServerConfig};
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 use super::crypto::rustls::{QuicClientConfig, QuicServerConfig, configured_provider};
 use super::*;
 use crate::proto::{Duration, Instant, endpoint::Accepted};
@@ -1091,7 +1091,7 @@ pub(super) fn server_crypto_with_cert(
     server_crypto_inner(Some((cert, key)), None)
 }
 
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 fn server_crypto_inner(
     identity: Option<(CertificateDer<'static>, PrivateKeyDer<'static>)>,
     alpn: Option<Vec<Vec<u8>>>,
@@ -1099,7 +1099,7 @@ fn server_crypto_inner(
     server_crypto_with_provider(test_provider(), identity, alpn)
 }
 
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 pub(super) fn server_crypto_with_provider(
     provider: Arc<rustls::crypto::CryptoProvider>,
     identity: Option<(CertificateDer<'static>, PrivateKeyDer<'static>)>,
@@ -1131,14 +1131,12 @@ pub(super) fn server_crypto_with_provider(
 /// The simulator tests assert exact packet/event sequences, which depend on handshake flight
 /// sizes; post-quantum key shares (preferred by the `aws-lc` provider) roughly double the
 /// ClientHello and would make those sequences provider dependent.
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 pub(super) fn test_provider() -> Arc<rustls::crypto::CryptoProvider> {
     let mut provider = Arc::unwrap_or_clone(configured_provider());
-    #[cfg(all(feature = "aws-lc", not(feature = "ring")))]
-    let x25519 = rustls::crypto::aws_lc_rs::kx_group::X25519;
-    #[cfg(feature = "ring")]
-    let x25519 = rustls::crypto::ring::kx_group::X25519;
-    provider.kx_groups = vec![x25519];
+    provider
+        .kx_groups
+        .retain(|group| group.name() == rustls::NamedGroup::X25519);
     Arc::new(provider)
 }
 
@@ -1175,7 +1173,7 @@ pub(super) fn client_crypto_with_alpn(protocols: Vec<Vec<u8>>) -> QuicClientConf
     client_crypto_inner(None, Some(protocols))
 }
 
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 fn client_crypto_inner(
     certs: Option<Vec<CertificateDer<'static>>>,
     alpn: Option<Vec<Vec<u8>>>,
@@ -1183,7 +1181,7 @@ fn client_crypto_inner(
     client_crypto_with_provider(test_provider(), certs, alpn)
 }
 
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 pub(super) fn client_crypto_with_provider(
     provider: Arc<rustls::crypto::CryptoProvider>,
     certs: Option<Vec<CertificateDer<'static>>>,
@@ -1294,7 +1292,7 @@ pub(crate) static CLIENT_PORTS: LazyLock<Mutex<RangeFrom<u16>>> =
 pub(crate) static CERTIFIED_KEY: LazyLock<rama_tls::server::ServerAuthData> =
     LazyLock::new(crate::test_helpers::identity);
 
-#[cfg(not(all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))))]
+#[cfg(not(any(feature = "rustls-aws-lc", feature = "rustls-openssl")))]
 fn server_crypto_inner(
     identity: Option<(CertificateDer<'static>, PrivateKeyDer<'static>)>,
     alpn: Option<Vec<Vec<u8>>>,
@@ -1314,7 +1312,7 @@ fn server_crypto_inner(
     QuicServerConfig::from_rama(&tls, crate::test_helpers::options()).unwrap()
 }
 
-#[cfg(not(all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))))]
+#[cfg(not(any(feature = "rustls-aws-lc", feature = "rustls-openssl")))]
 fn client_crypto_inner(
     certs: Option<Vec<CertificateDer<'static>>>,
     alpn: Option<Vec<Vec<u8>>>,

@@ -11,10 +11,10 @@ if [ "$#" -gt 0 ]; then
 fi
 
 case "$backend" in
-    all) backends=(rustcrypto ring aws-lc boring large-dates) ;;
-    rustcrypto|ring|aws-lc|boring|large-dates) backends=("$backend") ;;
+    all) backends=(rustcrypto openssl aws-lc boring large-dates) ;;
+    rustcrypto|openssl|aws-lc|boring|large-dates) backends=("$backend") ;;
     *)
-        echo "usage: $0 [all|rustcrypto|ring|aws-lc|boring|large-dates] [nextest arguments...]" >&2
+        echo "usage: $0 [all|rustcrypto|openssl|aws-lc|boring|large-dates] [nextest arguments...]" >&2
         exit 2
         ;;
 esac
@@ -23,10 +23,10 @@ for backend in "${backends[@]}"; do
     cargo_args=(--locked --no-default-features -p rama-crypto)
     case "$backend" in
         rustcrypto) cargo_args+=(-p rama-quic) ;;
-        ring|aws-lc)
+        openssl|aws-lc)
             cargo_args+=(-p rama-tls -p rama-tls-rustls -p rama-quic)
-            cargo_args+=(--features "rama-crypto/$backend,rama-crypto/native-certs,rama-tls/http,rama-tls-rustls/http,rama-tls-rustls/$backend,rama-quic/rustls,rama-quic/$backend")
-            # ACME requires aws-lc; selecting it in the ring run would enable both.
+            cargo_args+=(--features "rama-crypto/$backend,rama-crypto/native-certs,rama-tls/http,rama-tls-rustls/http,rama-tls-rustls/$backend,rama-quic/rustls-$backend")
+            # ACME enables the AWS-LC Rustls profile.
             if [ "$backend" = aws-lc ]; then
                 cargo_args+=(-p rama-tls-acme)
             fi
@@ -37,7 +37,7 @@ for backend in "${backends[@]}"; do
             ;;
         large-dates)
             # A dependent can unify time/large-dates; ASN.1 years past 9999 must error, not panic.
-            cargo_args+=(--features "ring,time/large-dates")
+            cargo_args+=(--features "aws-lc,time/large-dates")
             ;;
     esac
 

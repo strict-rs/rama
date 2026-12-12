@@ -26,11 +26,13 @@ pub(crate) mod config;
 #[cfg(feature = "boring")]
 pub(crate) mod boring;
 
-/// Cryptography interface based on *ring*
-#[cfg(any(feature = "aws-lc", feature = "ring"))]
-pub(crate) mod ring_like;
+/// Handshake token cryptography backed by AWS-LC.
+#[cfg(feature = "aws-lc")]
+mod aws_lc;
+#[cfg(all(feature = "openssl", not(feature = "aws-lc")))]
+pub(crate) mod openssl;
 /// TLS interface based on rustls
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 pub(crate) mod rustls;
 
 /// A cryptographic session (commonly TLS)

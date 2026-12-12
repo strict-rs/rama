@@ -6,7 +6,7 @@
 //! # Run the example
 //!
 //! ```sh
-//! cargo run -p rama-examples --bin mtls_tunnel_and_service --features=http-full,rustls,aws-lc
+//! cargo run -p rama-examples --bin mtls_tunnel_and_service --features=http-full,rustls-aws-lc
 //! ```
 //!
 //! # Expected output

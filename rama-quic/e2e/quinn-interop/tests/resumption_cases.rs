@@ -49,7 +49,7 @@ fn quinn_resuming_server_config(
     sessions: Arc<RecordingSessions>,
     early_data: bool,
 ) -> quinn::ServerConfig {
-    let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(common::ring_provider()))
+    let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(common::peer_provider()))
         .with_protocol_versions(&[&rustls::version::TLS13])
         .expect("TLS 1.3 is supported")
         .with_no_client_auth()
@@ -422,7 +422,7 @@ fn quinn_client_config_for(
 ) -> quinn::ClientConfig {
     let mut roots = rustls::RootCertStore::empty();
     roots.add(anchor).expect("the anchor is accepted");
-    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(common::ring_provider()))
+    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(common::peer_provider()))
         .with_protocol_versions(&[&rustls::version::TLS13])
         .expect("TLS 1.3 is supported")
         .with_root_certificates(roots)

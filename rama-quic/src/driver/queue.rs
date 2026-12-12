@@ -70,7 +70,8 @@ impl PacketBudget {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn limits(&self) -> ReceiveQueueLimits {
@@ -240,7 +241,8 @@ impl<T> BoundedDeque<T> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn set_limit(&mut self, limit: usize) {
@@ -321,7 +323,8 @@ impl<T> BoundedSender<T> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(super) fn is_unlocked(&self) -> bool {

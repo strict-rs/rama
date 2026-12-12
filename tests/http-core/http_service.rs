@@ -12,7 +12,10 @@ mod ech_retry;
 #[cfg(feature = "icap")]
 mod icap_h3;
 mod ip_policy;
-#[cfg(all(feature = "boring", feature = "rustls"))]
+#[cfg(all(
+    feature = "boring",
+    any(feature = "rustls-aws-lc", feature = "rustls-openssl")
+))]
 mod mixed_tls;
 mod pool_admission;
 mod redirects;
@@ -32,7 +35,7 @@ use std::{
 };
 
 use parking_lot::Mutex;
-#[cfg(feature = "rustls")]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 use rama::quic::tls::default_tls_provider;
 #[cfg(not(feature = "boring"))]
 use rama::tls::rustls::{
@@ -2356,7 +2359,7 @@ async fn check_http3_config_cache_tracks_mutated_defaults(
     .unwrap();
 }
 
-#[cfg(feature = "rustls")]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 #[tokio::test]
 async fn http3_connector_rustls_cache_tracks_mutated_defaults() {
     check_http3_config_cache_tracks_mutated_defaults(default_tls_provider().unwrap()).await;
@@ -2368,7 +2371,7 @@ async fn http3_connector_boring_cache_tracks_mutated_defaults() {
     check_http3_config_cache_tracks_mutated_defaults(Arc::new(BoringTlsProvider::new())).await;
 }
 
-#[cfg(feature = "rustls")]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 #[tokio::test]
 async fn http3_connector_rustls_reuses_compatible_resumption_state() {
     check_http3_connector_resumption(default_tls_provider().unwrap()).await;

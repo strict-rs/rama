@@ -9,9 +9,9 @@
 //! # Run the example
 //!
 //! ```sh
-//! Select `quic,boring`, `quic,rustls,ring`, or `quic,rustls,aws-lc` for the TLS backend.
+//! Select `quic,boring`, `quic,rustls-openssl`, or `quic,rustls-aws-lc` for the TLS backend.
 //!
-//! cargo run -p rama-examples --bin quic_client_server --features=quic,rustls,ring
+//! cargo run -p rama-examples --bin quic_client_server --features=quic,rustls-openssl
 //! ```
 //!
 //! Add `-- --qlog client.qlog` to record the client side as a qlog JSON text sequence.

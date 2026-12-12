@@ -173,13 +173,9 @@ pub fn rama_client_config_with_alpn(anchor: CertificateDer<'static>, alpn: &[u8]
         .expect("the client config is built")
 }
 
-/// quinn's own rustls stack runs on ring.
-#[expect(
-    deprecated,
-    reason = "the ring backend has no post-quantum key exchange"
-)]
-pub fn ring_provider() -> rustls::crypto::CryptoProvider {
-    rustls::crypto::ring::default_provider()
+/// quinn's own rustls stack uses AWS-LC.
+pub fn peer_provider() -> rustls::crypto::CryptoProvider {
+    rustls::crypto::aws_lc_rs::default_provider()
 }
 
 pub fn quinn_server_config(auth: &ServerAuthData) -> quinn::ServerConfig {
@@ -187,7 +183,7 @@ pub fn quinn_server_config(auth: &ServerAuthData) -> quinn::ServerConfig {
 }
 
 pub fn quinn_server_config_with_alpn(auth: &ServerAuthData, alpn: &[u8]) -> quinn::ServerConfig {
-    let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(ring_provider()))
+    let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(peer_provider()))
         .with_protocol_versions(&[&rustls::version::TLS13])
         .expect("TLS 1.3 is supported")
         .with_no_client_auth()
@@ -209,7 +205,7 @@ pub fn quinn_client_config_with_alpn(
 ) -> quinn::ClientConfig {
     let mut roots = rustls::RootCertStore::empty();
     roots.add(anchor).expect("the anchor is accepted");
-    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(ring_provider()))
+    let mut tls = rustls::ClientConfig::builder_with_provider(Arc::new(peer_provider()))
         .with_protocol_versions(&[&rustls::version::TLS13])
         .expect("TLS 1.3 is supported")
         .with_root_certificates(roots)

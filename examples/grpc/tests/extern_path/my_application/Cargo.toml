@@ -11,7 +11,7 @@ publish = false
 
 [dependencies]
 rama = { workspace = true, features = ["grpc"] }
-uuid = { package = "uuid1", path = "../uuid" , version = "0.5.0" }
+uuid = { package = "uuid1", path = "../uuid", version = "0.5.0" }
 
 [build-dependencies]
 rama = { workspace = true, features = ["grpc"] }

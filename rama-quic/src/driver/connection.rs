@@ -60,7 +60,8 @@ use crate::{
     test,
     any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )
 ))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -138,7 +139,8 @@ impl Connecting {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn hold_handshake_done(&self, hold: bool) {
@@ -525,7 +527,8 @@ impl EndpointLink {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn detached(handle: ConnectionHandle) -> Self {
@@ -1396,7 +1399,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn hold_handshake_done(&self, hold: bool) {
@@ -1410,7 +1414,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn active_dcid(&self) -> Vec<u8> {
@@ -1423,7 +1428,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn active_cid_confirmed(&self) -> bool {
@@ -1435,7 +1441,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn cid_confirmed(&self, seq: u64) -> bool {
@@ -1453,7 +1460,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn held_transmit(&self) -> Option<(Vec<u8>, crate::proto::Peer, Option<u64>)> {
@@ -1469,7 +1477,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn set_pass_allowance(&self, datagrams: usize) {
@@ -1481,7 +1490,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn send_passes(&self) -> u64 {
@@ -1494,7 +1504,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn allowance_parked_without_progress(&self) -> u64 {
@@ -1507,7 +1518,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn retry_allowance_ends(&self) -> (u64, u64) {
@@ -1521,7 +1533,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn aside_transmit(&self) -> Option<(std::net::SocketAddr, Vec<u8>, Option<u64>)> {
@@ -1537,7 +1550,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn aside_address(&self) -> Option<std::net::SocketAddr> {
@@ -1550,7 +1564,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn fail_next_ownership(&self) {
@@ -1562,7 +1577,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn descriptors(&self) -> Vec<Descriptor> {
@@ -1574,7 +1590,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn cid_sent_calls(&self) -> u64 {
@@ -1588,7 +1605,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn send_permit(&self, seq: u64, remote: std::net::SocketAddr) -> SendPermit {
@@ -1605,7 +1623,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn cid_confirmed_to(&self, seq: u64, remote: std::net::SocketAddr) -> bool {
@@ -1624,7 +1643,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn retained_send_bytes(&self) -> RetainedSend {
@@ -1656,7 +1676,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn max_datagram_payload(&self) -> usize {
@@ -1669,7 +1690,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn stale_transmits(&self) -> u64 {
@@ -1682,7 +1704,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn unowned_paths(&self) -> u64 {
@@ -1696,7 +1719,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn sends_from_for(&self, local: std::net::SocketAddr) -> bool {
@@ -1711,7 +1735,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn sending_from(&self) -> Option<std::net::SocketAddr> {
@@ -1728,7 +1753,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn active_dcid_seq(&self) -> u64 {
@@ -1743,7 +1769,8 @@ impl<P> Connection<P> {
             test,
             any(
                 feature = "boring",
-                all(feature = "rustls", any(feature = "ring", feature = "aws-lc"))
+                feature = "rustls-aws-lc",
+                feature = "rustls-openssl"
             )
         )
     ))]
@@ -1755,7 +1782,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "ring", feature = "aws-lc"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn path_validated_for_test(&self) -> bool {
@@ -1767,7 +1795,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn rotate_local_cid(&self, v: u64) {
@@ -1782,7 +1811,8 @@ impl<P> Connection<P> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn reserved_dcid(&self) -> Option<Vec<u8>> {
@@ -4490,7 +4520,8 @@ pub(crate) const MAX_TRANSMIT_DATAGRAMS: usize = 20;
     test,
     any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )
 ))]
 pub(crate) const RETAINED_DESCRIPTORS: usize = 4;
@@ -4511,7 +4542,8 @@ fn is_mtu_probe(transmit: &crate::proto::Transmit, confirmed_mtu: u16) -> bool {
 #[cfg(test)]
 #[cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 mod tests {
     use std::{assert_matches, error::Error as _, io::IoSliceMut, num::NonZeroUsize};

@@ -32,7 +32,6 @@ members = [
     "examples/grpc",
     "examples/grpc/tests/extern_path/my_application",
     "examples/grpc/tests/extern_path/uuid",
-    "fuzz",
     "rama-cli",
     "rama-core",
     "rama-crypto",
@@ -81,7 +80,7 @@ members = [
     "rama-udp",
     "rama-unix",
     "rama-utils",
-    "rama-ws", "stask",
+    "rama-ws",
 ]
 resolver = "3"
 
@@ -140,6 +139,7 @@ fnv = "1.0"
 futures = { version = "0.3", default-features = false }
 futures-channel = "0.3"
 futures-core = { version = "0.3", default-features = false }
+h2-support = { path = "rama-http-core/tests/h2-support", version = "0.1.0" }
 hickory-resolver = { version = "0.26.4", default-features = false, features = ["tokio", "system-config", "serde"] }
 hmac = "0.13"
 honggfuzz = "0.5"
@@ -154,10 +154,9 @@ iri-string = "0.7"
 itertools = { version = "0.15", default-features = false }
 itoa = "1"
 jemallocator = { package = "tikv-jemallocator", version = "0.8" }
-jiff = { version = "1.1.0", default-features = false, features = ["std", "serde", "perf-inline"] }
+jiff = { version = "1.1.1", default-features = false, features = ["std", "serde", "perf-inline"] }
 jni = "0.22"
 libc = "0.2"
-libfuzzer-sys = "0.4"
 loom = "0.7"
 lru-slab = "0.1.3"
 md5 = "0.8"
@@ -170,16 +169,18 @@ mime_guess = { version = "2", default-features = false }
 moka = "0.12"
 ndk-context = "0.1"
 nom = "8.0.0"
+openssl = { version = "0.10.82", features = ["vendored"] }
 opentelemetry = { version = "0.33", default-features = false, features = ["trace", "internal-logs"] }
 opentelemetry-semantic-conventions = { version = "0.33", features = ["semconv_experimental"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace", "rt-tokio"] }
 parking_lot = "0.13"
+paste-test-suite = { version = "0", path = "rama-macros/tests/macros" }
 percent-encoding = { version = "2.3", default-features = false }
 pin-project-lite = "0.2"
 postcard = { version = "1.2", default-features = false, features = ["alloc"] }
 prettyplease = "0.3"
 proc-macro-crate = "3.5"
-proc-macro2 = { version = "1", features = ["span-locations"] }
+proc-macro2 = "1.0"
 prost = "0.14.6"
 prost-build = "0.14.6"
 prost-types = "0.14.6"
@@ -190,13 +191,14 @@ quickcheck = "1.1"
 quickcheck_macros = "1.2"
 quote = "1.0"
 radix_trie = "0.3"
-rama = { version = "0.5.0", path = "./", default-features = false }
+rama = { version = "0.5.0", path = ".", default-features = false }
 rama-boring = { version = "0.9.0", default-features = false }
 rama-boring-sys = { version = "0.9.0", default-features = false }
 rama-boring-tokio = { version = "0.9.0", default-features = false }
 rama-core = { version = "0.5.0", path = "rama-core", default-features = false }
 rama-crypto = { version = "0.5.0", path = "rama-crypto", default-features = false }
 rama-dns = { version = "0.5.0", path = "rama-dns", default-features = false }
+rama-dns-native-tests = { path = "rama-dns/tests/native", version = "0.0.0" }
 rama-error = { version = "0.5.0", path = "rama-error", default-features = false }
 rama-fastcgi = { version = "0.5.0", path = "rama-fastcgi", default-features = false }
 rama-grpc = { version = "0.5.0", path = "rama-grpc", default-features = false }
@@ -244,9 +246,11 @@ rawzip = { version = "0.5" }
 rcgen = { version = "0.14", default-features = false, features = ["pem", "x509-parser"] }
 regex = { version = "1.13", default-features = false }
 regex-automata = { version = "0.4.19", default-features = false, features = ["hybrid", "meta", "perf", "std"] }
-ring = "0.17"
+renamed-rama = { package = "rama", path = ".", default-features = false, version = "0.5.0" }
+renamed-rama-core = { package = "rama-core", path = "rama-core", version = "0.5.0" }
 rustc-hash = "2"
-rustls = { version = "0.23.48", default-features = false, features = ["logging", "std", "tls12"] }
+rustls = { version = "0.23.49", default-features = false, features = ["logging", "std", "tls12"] }
+rustls-openssl = { version = "0.4.2", features = ["vendored"] }
 rustls-pki-types = "^1"
 rustls-webpki = { version = "0.103.17", default-features = false, features = ["std"] }
 rustversion = "1.0"
@@ -255,7 +259,7 @@ schannel = "0.1"
 security-framework = "3"
 serde = { version = "1.0", default-features = false, features = ["alloc"] }
 serde_html_form = "0.4"
-serde_json = "1"
+serde_json = "1.0"
 serde_test = "1"
 sha1 = "0.11"
 sha2 = "0.11"
@@ -266,11 +270,11 @@ smol_str = { version = "0.3", default-features = false }
 socket2 = "0.6"
 spmc = "0.3"
 static_assertions = "1"
-syn = { version = "3", features = ["full", "visit"] }
+syn = "3.0"
 sync_wrapper = "1.0"
 terminal-prompt = "0.2"
 time = "0.3.55"
-tokio = "1.54.1"
+tokio = "1.54.2"
 tokio-postgres = "0.7"
 tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "tls12"] }
 tokio-stream = "0.1"
@@ -283,9 +287,9 @@ tracing-appender = { version = "0.2" }
 tracing-core = { version = "0.1" }
 tracing-opentelemetry = "0.34"
 tracing-subscriber = { version = "0.3" }
-tracing-test = { version = "0.4", git = "https://github.com/strict-rs/strict-tracing.git", branch = "strict" }
+tracing-test = "0.2"
 tracing-tree = "0.4"
-trybuild = { branch = "strict", git = "https://github.com/strict-rs/strict-trybuild.git", version = "1.0" }
+trybuild = "1.0"
 tui-logger = { version = "0.18", features = ["tracing-support"] }
 turmoil = "0.7"
 unicode-normalization = "0.1"
@@ -303,12 +307,6 @@ x509-parser = { version = "0.18", default-features = false }
 yasna = { version = "0.6", default-features = false }
 zeroize = { version = "1", default-features = false, features = ["alloc"] }
 zstd = "0.14.5"
-h2-support = { path = "rama-http-core/tests/h2-support" , version = "0.1.0" }
-paste-test-suite = { version = "0", path = "rama-macros/tests/macros" }
-rama-dns-native-tests = { path = "rama-dns/tests/native" , version = "0.0.0" }
-renamed-rama = { package = "rama", path = ".", default-features = false , version = "0.5.0" }
-renamed-rama-core = { package = "rama-core", path = "rama-core" , version = "0.5.0" }
-template-stask = { version = "0.5.1", git = "https://github.com/earthlings-dev/template-rs.git", branch = "main"}
 
 [workspace.lints.rust]
 unreachable_pub = "deny"
@@ -485,8 +483,12 @@ tls = [
 ]
 native-certs = ["tls", "rama-tls/native-certs"]
 aws-lc = ["rama-crypto?/aws-lc", "rama-tls-rustls?/aws-lc", "rama-quic?/aws-lc"]
-ring = ["rama-crypto?/ring", "rama-tls-rustls?/ring", "rama-quic?/ring"]
-rustls = ["native-certs", "dep:rama-tls-rustls", "rama-quic?/rustls"]
+openssl = ["rama-crypto?/openssl", "rama-tls-rustls?/openssl", "rama-quic?/openssl"]
+rustls = ["native-certs", "dep:rama-tls-rustls"]
+# Rustls together with its crypto provider. QUIC needs one of these two, because its Rustls
+# adapter takes its packet crypto from the provider.
+rustls-aws-lc = ["rustls", "aws-lc", "rama-quic?/rustls-aws-lc"]
+rustls-openssl = ["rustls", "openssl", "rama-quic?/rustls-openssl"]
 boring = ["native-certs", "dep:rama-tls-boring", "rama-quic?/boring"]
 cli = [
     "std",
@@ -708,6 +710,7 @@ futures-channel = { workspace = true }
 h2-support = { workspace = true }
 parking_lot = { workspace = true }
 pin-project-lite = { workspace = true }
+rama-net = { workspace = true, features = ["test-utils"] }
 rand = { workspace = true }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
@@ -828,6 +831,7 @@ harness = false
 
 [[bench]]
 name = "ndjson_parser"
+required-features = ["std"]
 harness = false
 
 [[bench]]
@@ -983,7 +987,7 @@ harness = false
 [[bench]]
 name = "e2e_http_client_server"
 path = "benches/e2e_http_client_server.rs"
-required-features = ["http-full", "rustls", "aws-lc", "boring", "socks5", "quic", "unix"]
+required-features = ["http-full", "rustls-aws-lc", "boring", "socks5", "quic", "unix"]
 harness = false
 
 [[bench]]
@@ -1019,7 +1023,7 @@ harness = false
 [[bench]]
 name = "http1_body_drain"
 path = "benches/http1_body_drain.rs"
-required-features = ["http-full", "rustls", "ring"]
+required-features = ["http-full", "rustls-openssl"]
 harness = false
 
 [[bench]]
@@ -1042,14 +1046,6 @@ name = "ws_read"
 required-features = ["ws"]
 harness = false
 
-[patch.crates-io]
-trybuild = { version = "1.0.126", git = "https://github.com/strict-rs/strict-trybuild.git", branch = "strict" }
-proc-macro2 = { version = "1.0.107", git = "https://github.com/strict-rs/strict-proc-macro.git", branch = "master" }
-tracing = { version = "0.4.0", git = "https://github.com/strict-rs/strict-tracing.git", branch = "strict" }
-tracing-appender = { version = "0.4.0", git = "https://github.com/strict-rs/strict-tracing.git", branch = "strict" }
-tracing-core = { version = "0.4.0", git = "https://github.com/strict-rs/strict-tracing.git", branch = "strict" }
-tracing-subscriber = { version = "0.4.0", git = "https://github.com/strict-rs/strict-tracing.git", branch = "strict" }
-
 [patch."https://github.com/strict-rs/rama"]
 h2-fuzz = { path = "rama-http-core/tests/h2-fuzz" }
 h2-support = { path = "rama-http-core/tests/h2-support" }
@@ -1064,7 +1060,108 @@ rama-dns-native-tests = { path = "rama-dns/tests/native" }
 rama-error = { path = "rama-error" }
 rama-examples = { path = "examples" }
 rama-fastcgi = { path = "rama-fastcgi" }
-rama-fuzz = { path = "fuzz" }
+rama-grpc = { path = "rama-grpc" }
+rama-grpc-build = { path = "rama-grpc-build" }
+rama-grpc-examples = { path = "examples/grpc" }
+rama-grpc-macros = { path = "rama-grpc-macros" }
+rama-haproxy = { path = "rama-haproxy" }
+rama-http = { path = "rama-http" }
+rama-http-backend = { path = "rama-http-backend" }
+rama-http-core = { path = "rama-http-core" }
+rama-http-headers = { path = "rama-http-headers" }
+rama-http-hyperium = { path = "rama-http-hyperium" }
+rama-http-macros = { path = "rama-http-macros" }
+rama-http-types = { path = "rama-http-types" }
+rama-icap = { path = "rama-icap" }
+rama-inspect = { path = "rama-inspect" }
+rama-js = { path = "rama-js" }
+rama-json = { path = "rama-json" }
+rama-macros = { path = "rama-macros" }
+rama-macros-renamed-umbrella = { path = "rama-macros/tests/renamed-umbrella" }
+rama-masque = { path = "rama-masque" }
+rama-net = { path = "rama-net" }
+rama-net-apple-networkextension = { path = "rama-net-apple-networkextension" }
+rama-net-apple-xpc = { path = "rama-net-apple-xpc" }
+rama-pac = { path = "rama-pac" }
+rama-proxy = { path = "rama-proxy" }
+rama-quic = { path = "rama-quic" }
+rama-quic-proto = { path = "rama-quic-proto" }
+rama-socks5 = { path = "rama-socks5" }
+rama-tcp = { path = "rama-tcp" }
+rama-tls = { path = "rama-tls" }
+rama-tls-acme = { path = "rama-tls-acme" }
+rama-tls-boring = { path = "rama-tls-boring" }
+rama-tls-rustls = { path = "rama-tls-rustls" }
+rama-tower = { path = "rama-tower" }
+rama-ttrpc = { path = "rama-ttrpc" }
+rama-ttrpc-build = { path = "rama-ttrpc-build" }
+rama-ua = { path = "rama-ua" }
+rama-udp = { path = "rama-udp" }
+rama-unix = { path = "rama-unix" }
+rama-utils = { path = "rama-utils" }
+rama-ws = { path = "rama-ws" }
+uuid1 = { path = "examples/grpc/tests/extern_path/uuid" }
+
+[patch.crates-io]
+rama = { path = "." }
+rama-cli = { path = "rama-cli" }
+rama-core = { path = "rama-core" }
+rama-crypto = { path = "rama-crypto" }
+rama-dns = { path = "rama-dns" }
+rama-error = { path = "rama-error" }
+rama-fastcgi = { path = "rama-fastcgi" }
+rama-grpc = { path = "rama-grpc" }
+rama-grpc-build = { path = "rama-grpc-build" }
+rama-grpc-macros = { path = "rama-grpc-macros" }
+rama-haproxy = { path = "rama-haproxy" }
+rama-http = { path = "rama-http" }
+rama-http-backend = { path = "rama-http-backend" }
+rama-http-core = { path = "rama-http-core" }
+rama-http-headers = { path = "rama-http-headers" }
+rama-http-hyperium = { path = "rama-http-hyperium" }
+rama-http-macros = { path = "rama-http-macros" }
+rama-http-types = { path = "rama-http-types" }
+rama-icap = { path = "rama-icap" }
+rama-inspect = { path = "rama-inspect" }
+rama-js = { path = "rama-js" }
+rama-json = { path = "rama-json" }
+rama-macros = { path = "rama-macros" }
+rama-masque = { path = "rama-masque" }
+rama-net = { path = "rama-net" }
+rama-net-apple-networkextension = { path = "rama-net-apple-networkextension" }
+rama-net-apple-xpc = { path = "rama-net-apple-xpc" }
+rama-pac = { path = "rama-pac" }
+rama-proxy = { path = "rama-proxy" }
+rama-quic = { path = "rama-quic" }
+rama-socks5 = { path = "rama-socks5" }
+rama-tcp = { path = "rama-tcp" }
+rama-tls = { path = "rama-tls" }
+rama-tls-acme = { path = "rama-tls-acme" }
+rama-tls-boring = { path = "rama-tls-boring" }
+rama-tls-rustls = { path = "rama-tls-rustls" }
+rama-tower = { path = "rama-tower" }
+rama-ttrpc = { path = "rama-ttrpc" }
+rama-ttrpc-build = { path = "rama-ttrpc-build" }
+rama-ua = { path = "rama-ua" }
+rama-udp = { path = "rama-udp" }
+rama-unix = { path = "rama-unix" }
+rama-utils = { path = "rama-utils" }
+rama-ws = { path = "rama-ws" }
+
+[patch."https://github.com/strict-rs/rama.git"]
+h2-fuzz = { path = "rama-http-core/tests/h2-fuzz" }
+h2-support = { path = "rama-http-core/tests/h2-support" }
+my_application = { path = "examples/grpc/tests/extern_path/my_application" }
+paste-test-suite = { path = "rama-macros/tests/macros" }
+rama = { path = "." }
+rama-cli = { path = "rama-cli" }
+rama-core = { path = "rama-core" }
+rama-crypto = { path = "rama-crypto" }
+rama-dns = { path = "rama-dns" }
+rama-dns-native-tests = { path = "rama-dns/tests/native" }
+rama-error = { path = "rama-error" }
+rama-examples = { path = "examples" }
+rama-fastcgi = { path = "rama-fastcgi" }
 rama-grpc = { path = "rama-grpc" }
 rama-grpc-build = { path = "rama-grpc-build" }
 rama-grpc-examples = { path = "examples/grpc" }

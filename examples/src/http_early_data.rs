@@ -2,7 +2,7 @@
 //! The original client owns 425 recovery.
 //!
 //! Run: `cargo run -p rama-examples --bin http_early_data --features http-full,boring`
-//! (`http-full,rustls,ring` also works.) The example generates a temporary identity,
+//! (`http-full,rustls-openssl` also works.) The example generates a temporary identity,
 //! warms a TLS ticket, closes the warm connection, then performs one operation.
 //! The origin rejects inherited replay exposure; the gateway passes its 425 back;
 //! the ordinary client performs one confirmed recovery. If the handshake finishes

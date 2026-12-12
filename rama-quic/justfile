@@ -43,7 +43,7 @@ _ensure-installed-windows TOOL PACKAGE:
     @if (-not (Get-Command {{TOOL}} -ErrorAction SilentlyContinue)) { cargo install {{PACKAGE}} --locked }
 
 # QUIC requires an explicit TLS provider alongside dial9.
-qa-dial9: (qa-dial9-backend "boring") (qa-dial9-backend "rustls,ring") (qa-dial9-backend "rustls,aws-lc")
+qa-dial9: (qa-dial9-backend "boring") (qa-dial9-backend "rustls-openssl") (qa-dial9-backend "rustls-aws-lc")
 
 qa-dial9-backend FEATURES:
     @just _ensure-installed cargo-nextest cargo-nextest
@@ -100,7 +100,7 @@ _qq-features:
 # release CI job; this reproduces that.
 [private]
 _qq-release:
-    cargo check --release --all-targets --no-default-features --features rustls,ring -p rama-quic-proto -p rama-quic
+    cargo check --release --all-targets --no-default-features --features rustls-openssl -p rama-quic-proto -p rama-quic
 
 # Check one interop project against one backend in both profiles. Release matters because the
 # interop-runner ships from a `--release` Docker build, where a `debug_assert!` over
@@ -153,11 +153,11 @@ qa-interop-aioquic BACKEND: (_lint-interop "e2e/aioquic-interop" BACKEND) (test-
 test-interop BACKEND: (qa-interop-common BACKEND) (qa-interop-quinn BACKEND) (qa-interop-quiche BACKEND) (qa-interop-aioquic BACKEND)
 
 # All standalone projects with each supported Rama TLS backend, without Docker.
-qa-interop: qa-interop-boring qa-interop-rustls-ring qa-interop-rustls-aws-lc qa-interop-gnutls
+qa-interop: qa-interop-boring qa-interop-rustls-openssl qa-interop-rustls-aws-lc qa-interop-gnutls
 
 qa-interop-boring: (_qa-interop "boring")
 
-qa-interop-rustls-ring: (_qa-interop "rustls-ring")
+qa-interop-rustls-openssl: (_qa-interop "rustls-openssl")
 
 qa-interop-rustls-aws-lc: (_qa-interop "rustls-aws-lc")
 
@@ -241,4 +241,4 @@ fmt-check-interop: (fmt-interop "--check")
 qa-stress-backend FEATURES:
     cargo test -p rama-quic --no-default-features --features {{FEATURES}} --lib stress_ --locked -- --ignored --test-threads=1
 
-qa-stress: (qa-stress-backend "boring") (qa-stress-backend "rustls,ring") (qa-stress-backend "rustls,aws-lc")
+qa-stress: (qa-stress-backend "boring") (qa-stress-backend "rustls-openssl") (qa-stress-backend "rustls-aws-lc")

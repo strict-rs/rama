@@ -1,7 +1,8 @@
 #![cfg_attr(
     not(any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )),
     allow(
         dead_code,
@@ -23,9 +24,9 @@ use rama_quic_proto::{
     version::{ClientVersionPolicy, ServerVersionPolicy, VersionPolicyError},
 };
 use rama_utils::octets;
-#[cfg(any(feature = "aws-lc", feature = "ring", feature = "boring"))]
+#[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
 use rand::Rng as _;
-#[cfg(all(test, feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(all(test, any(feature = "rustls-aws-lc", feature = "rustls-openssl")))]
 use {
     crate::proto::crypto::rustls::{QuicServerConfig, configured_provider},
     rama_crypto::pki_types::{CertificateDer, PrivateKeyDer},
@@ -42,7 +43,7 @@ use crate::proto::{
 };
 
 mod keys;
-#[cfg(any(feature = "aws-lc", feature = "ring", feature = "boring"))]
+#[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
 pub use keys::AddressTokenKey;
 pub use keys::{KEY_MATERIAL_SIZE, StatelessResetKey};
 
@@ -524,7 +525,7 @@ impl ServerConfig {
         self
     }
 
-    #[cfg(any(feature = "aws-lc", feature = "ring", feature = "boring"))]
+    #[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
     rama_utils::macros::generate_set_and_with! {
         /// The key this server seals address-validation tokens with.
         ///
@@ -673,7 +674,7 @@ impl ServerConfig {
         crate::tls::default_server_tls_provider()?.server_config(config, options)
     }
 
-    #[cfg(all(test, feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+    #[cfg(all(test, any(feature = "rustls-aws-lc", feature = "rustls-openssl")))]
     /// Create a server config with the given certificate chain to be presented to clients
     ///
     /// Uses a randomized handshake token key.
@@ -687,7 +688,7 @@ impl ServerConfig {
     }
 }
 
-#[cfg(any(feature = "aws-lc", feature = "ring", feature = "boring"))]
+#[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
 impl ServerConfig {
     /// Create a server config with the given [`crypto::ServerConfig`]
     ///
@@ -1029,7 +1030,7 @@ impl ClientConfig {
         crate::tls::default_tls_provider()?.client_config(config, options)
     }
 
-    #[cfg(all(test, feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+    #[cfg(all(test, any(feature = "rustls-aws-lc", feature = "rustls-openssl")))]
     /// Create a client configuration that trusts specified trust anchors
     pub(crate) fn with_root_certificates(
         roots: Arc<rustls::RootCertStore>,
@@ -1126,7 +1127,8 @@ impl TimeSource for StdSystemTime {
     test,
     not(any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     ))
 ))]
 mod backendless_tests {

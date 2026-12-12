@@ -1,3 +1,3 @@
-#[cfg(any(feature = "aws-lc", feature = "ring"))]
+#[cfg(any(feature = "aws-lc", feature = "openssl"))]
 mod e2e;
 pub(crate) mod keylog;

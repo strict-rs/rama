@@ -47,7 +47,7 @@ tokio-util = { workspace = true }
 divan = { workspace = true }
 rama-http-backend = { workspace = true, features = ["quic"] }
 rama-http-core = { workspace = true, features = ["quic"] }
-rama-quic = { workspace = true, features = ["rustls", "ring", "test-utils"] }
+rama-quic = { workspace = true, features = ["rustls-openssl", "test-utils"] }
 rama-udp = { workspace = true, features = ["test-utils"] }
 tokio = { workspace = true, features = ["io-util", "macros", "net", "rt-multi-thread", "test-util"] }
 tracing-subscriber = { workspace = true, features = ["fmt"] }

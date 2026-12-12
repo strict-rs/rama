@@ -18,7 +18,8 @@ mod http_version_proxy;
     feature = "quic",
     any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "ring", feature = "aws-lc"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )
 ))]
 mod quic_client_server;
@@ -28,7 +29,8 @@ mod quic_h3_mitm_proxy;
     feature = "quic",
     any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "ring", feature = "aws-lc"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )
 ))]
 mod quic_terminating_relay;
@@ -96,8 +98,7 @@ mod http_mitm_proxy_emulate_boring;
 #[cfg(all(
     feature = "http-full",
     feature = "rustls",
-    feature = "aws-lc",
-    feature = "ring"
+    any(feature = "aws-lc", feature = "rustls-openssl")
 ))]
 mod http_mitm_proxy_rustls;
 #[cfg(all(
@@ -151,11 +152,11 @@ mod http_telemetry;
 mod http_user_agent_classifier;
 #[cfg(feature = "http-full")]
 mod http_web_router;
-#[cfg(all(feature = "http-full", feature = "rustls", feature = "aws-lc"))]
+#[cfg(all(feature = "http-full", feature = "rustls-aws-lc"))]
 mod https_connect_proxy;
-#[cfg(all(feature = "http-full", feature = "rustls", feature = "aws-lc"))]
+#[cfg(all(feature = "http-full", feature = "rustls-aws-lc"))]
 mod https_web_service_with_hsts;
-#[cfg(all(feature = "http-full", feature = "rustls", feature = "aws-lc"))]
+#[cfg(all(feature = "http-full", feature = "rustls-aws-lc"))]
 mod mtls_tunnel_and_service;
 #[cfg(feature = "dns")]
 mod native_dns;
@@ -232,7 +233,7 @@ mod socks5_udp_associate_framed;
 #[cfg(all(feature = "socks5", feature = "http-full"))]
 mod socks5_and_http_proxy;
 
-#[cfg(all(feature = "rustls", feature = "aws-lc", feature = "http-full"))]
+#[cfg(all(feature = "rustls-aws-lc", feature = "http-full"))]
 mod tls_rustls_cert_pinning;
 #[cfg(all(feature = "boring", feature = "http-full"))]
 mod tls_rustls_dynamic_certs;
@@ -243,12 +244,7 @@ mod tls_rustls_dynamic_config;
 #[cfg(all(feature = "boring", feature = "haproxy", feature = "http-full"))]
 mod tls_boring_termination;
 
-#[cfg(all(
-    feature = "rustls",
-    feature = "aws-lc",
-    feature = "haproxy",
-    feature = "http-full"
-))]
+#[cfg(all(feature = "rustls-aws-lc", feature = "haproxy", feature = "http-full"))]
 mod tls_rustls_termination;
 
 #[cfg(all(feature = "net-apple-xpc", target_vendor = "apple"))]
@@ -260,7 +256,8 @@ mod xpc_echo;
     feature = "http-full",
     any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "ring", feature = "aws-lc"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )
 ))]
 mod http3_client_server;
@@ -268,7 +265,8 @@ mod http3_client_server;
     feature = "http-full",
     any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "ring", feature = "aws-lc"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )
 ))]
 mod http_datagram_echo;
@@ -280,7 +278,8 @@ mod masque_proxy_chain;
     feature = "http-full",
     any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "ring", feature = "aws-lc"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )
 ))]
 mod ws_over_h3;

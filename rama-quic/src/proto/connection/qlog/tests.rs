@@ -1,7 +1,8 @@
 use super::*;
 #[cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 use crate::proto::connection::migration::{PrevCid, PreviousPath};
 use crate::qlog::{
@@ -568,7 +569,8 @@ async fn rejected_recovery_snapshot_is_retried_and_unchanged_metrics_remain_supp
 
 #[cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 #[tokio::test]
 async fn rejected_lifecycle_events_do_not_commit_connection_logging_state() {
@@ -830,7 +832,8 @@ fn post_build_recovery_snapshot_rejection_retries_complete_snapshot() {
 
 #[cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 #[tokio::test]
 async fn migration_with_unusable_fallback_does_not_log_abandonment() {

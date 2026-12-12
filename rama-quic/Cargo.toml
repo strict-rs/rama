@@ -22,19 +22,19 @@ default = []
 opentelemetry = ["rama-core/opentelemetry", "rama-net/opentelemetry"]
 # Compile captured TLS shapes only with the Boring provider; transport replay is separate.
 ua = ["dep:rama-ua", "rama-ua/tls", "rama-tls-boring?/ua", "compression"]
-# Optional TLS 1.3 handshake adapter built on rama-tls-rustls.
-rustls = ["dep:rama-tls-rustls"]
+# Optional TLS 1.3 handshake adapter built on rama-tls-rustls, with the crypto provider it
+# takes its packet crypto from.
+rustls-aws-lc = ["aws-lc", "dep:rama-tls-rustls", "rama-tls-rustls/aws-lc"]
+rustls-openssl = ["openssl", "dep:rama-tls-rustls", "rama-tls-rustls/openssl"]
 boring = ["rama-crypto/boring", "dep:rama-tls-boring", "dep:zeroize"]
 # Certificate compression (RFC 8879) for the BoringSSL backend, as profiles request it.
 compression = ["rama-tls-boring?/compression"]
-# Crypto providers (shared through rama-crypto); at least one is needed to
-# derive keys and establish connections. Forwarded to the Rustls adapter when
-# that is enabled too.
-aws-lc = ["rama-crypto/aws-lc", "rama-tls-rustls?/aws-lc"]
-ring = ["rama-crypto/ring", "rama-tls-rustls?/ring"]
+# Providers for QUIC token protection and Retry integrity.
+aws-lc = ["rama-crypto/aws-lc"]
+openssl = ["rama-crypto/openssl", "dep:zeroize"]
 # Deterministic in-memory sockets and engine simulator helpers for tests.
 test-utils = ["rama-udp/test-utils", "rama-net/test-utils"]
-# Byte-oriented hooks used by the workspace fuzz crate only.
+# Byte-oriented hooks used by the standalone fuzz crate only.
 fuzz-utils = ["dep:arbitrary", "rama-quic-proto/fuzz-utils"]
 # Optional [dial9] runtime telemetry: driver tasks go through Rama's shared
 # spawn path, so an attached recorder tracks them. No recorder is created here.

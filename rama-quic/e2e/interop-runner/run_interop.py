@@ -277,7 +277,7 @@ def preflight():
 def main():
     lock = json.loads((HERE / "runner.lock.json").read_text())
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--backend", choices=["boring", "rustls-ring", "rustls-aws-lc"], default="boring")
+    parser.add_argument("--backend", choices=["boring", "rustls-openssl", "rustls-aws-lc"], default="boring")
     parser.add_argument("--image", default="glendc/rama-quic-interop:local")
     parser.add_argument("--skip-build", action="store_true", help="use an already built local image")
     parser.add_argument("--role", choices=["both", "client", "server"], default="both",

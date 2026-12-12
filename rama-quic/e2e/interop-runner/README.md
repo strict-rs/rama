@@ -2,7 +2,7 @@
 
 Runs all 22 [upstream QUIC interop](https://github.com/quic-interop/quic-interop-runner)
 case families against quic-go and ngtcp2, as both client and server: 88 outcomes
-per TLS backend. Boring is the default; CI also runs Rustls/ring and Rustls/AWS-LC.
+per TLS backend. Boring is the default; CI also runs Rustls/OpenSSL and Rustls/AWS-LC.
 The 50-connection loss cases allow up to 90s per handshake, idle timer included, within
 the 300s batch limit. They start from a 100ms RTT estimate, near the simulator's 30ms,
 so retries stay within peers' handshake timeouts (10s for quic-go).
@@ -18,7 +18,7 @@ From the repository root:
 
 ```sh
 just rama-quic/test-interop-runner
-just rama-quic/test-interop-runner --backend rustls-ring
+just rama-quic/test-interop-runner --backend rustls-openssl
 just rama-quic/test-interop-runner --group loss
 ```
 
@@ -41,7 +41,7 @@ CI publishes `glendc/rama-quic-interop` for amd64 and arm64:
 | Backend | Main | Release |
 | --- | --- | --- |
 | Boring | `edge` | `latest`, `<release>` |
-| Rustls/ring | `edge-rustls-ring` | `latest-rustls-ring`, `<release>-rustls-ring` |
+| Rustls/OpenSSL | `edge-rustls-openssl` | `latest-rustls-openssl`, `<release>-rustls-openssl` |
 
 To reuse a published image:
 
@@ -51,7 +51,7 @@ docker pull --platform "$platform" glendc/rama-quic-interop:edge
 just rama-quic/test-interop-runner --platform "$platform" --skip-build --image glendc/rama-quic-interop:edge
 ```
 
-For Rustls/ring, pull/use `edge-rustls-ring` and add `--backend rustls-ring`.
+For Rustls/OpenSSL, pull/use `edge-rustls-openssl` and add `--backend rustls-openssl`.
 `--skip-build` uses the local image; pull again to refresh a floating tag.
 
 ## Additional coverage
@@ -65,7 +65,7 @@ just examples/tests/masque-interop /tmp/rama-masque-results
 
 The QA recipe checks endpoints and Python verifiers without Docker. The H3 suite
 covers streaming, trailers, multiplexing, cancellation, flow control and live
-dynamic/blocked QPACK. Both accept `rustls-ring` or `rustls-aws-lc` instead of `boring`.
+dynamic/blocked QPACK. Both accept `rustls-openssl` or `rustls-aws-lc` instead of `boring`.
 The Boring CONNECT-UDP suite builds its peers and covers both roles, tunneled H3,
 native datagrams, H1/H2/H3 capsules, authentication, target policy and interception.
 Its output directory must be new.

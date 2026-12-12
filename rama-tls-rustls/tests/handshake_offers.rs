@@ -1,4 +1,4 @@
-#![cfg(any(feature = "aws-lc", feature = "ring"))]
+#![cfg(any(feature = "aws-lc", feature = "openssl"))]
 
 use std::sync::{
     Arc,

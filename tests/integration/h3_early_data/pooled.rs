@@ -39,7 +39,7 @@ fn client_provider(provider: Provider) -> Arc<dyn rama_quic::tls::QuicClientConf
     match provider {
         #[cfg(feature = "boring")]
         Provider::Boring => Arc::new(BoringTlsProvider::new()),
-        #[cfg(all(feature = "rustls", any(feature = "ring", feature = "aws-lc")))]
+        #[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
         Provider::Rustls => Arc::new(rustls_provider()),
     }
 }

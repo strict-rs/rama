@@ -16,7 +16,7 @@
 //! # Run the example
 //!
 //! ```sh
-//! cargo run -p rama-examples --bin acme_tls_challenge_using_rustls --features=http-full,acme,rustls
+//! cargo run -p rama-examples --bin acme_tls_challenge_using_rustls --features=http-full,acme,rustls-aws-lc
 //! ```
 //!
 //! # Expected Output

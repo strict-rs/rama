@@ -64,6 +64,10 @@ pub mod dep {
     //!
     //! Exported for your convenience
 
+    /// The OpenSSL bindings used by the OpenSSL backend.
+    #[cfg(feature = "openssl")]
+    pub use openssl;
+
     pub mod zeroize {
         //! Memory-clearing primitives for secret buffers and owned key material.
         //!
@@ -84,17 +88,6 @@ pub mod dep {
         pub use aws_lc_rs::*;
     }
 
-    #[cfg(feature = "ring")]
-    #[cfg_attr(docsrs, doc(cfg(feature = "ring")))]
-    pub mod ring {
-        //! Re-export of the [`ring`] crate.
-        //!
-        //! [`ring`]: https://docs.rs/ring
-
-        #[doc(inline)]
-        pub use ring::*;
-    }
-
     #[cfg(feature = "boring")]
     #[cfg_attr(docsrs, doc(cfg(feature = "boring")))]
     pub mod boring {
@@ -106,8 +99,8 @@ pub mod dep {
         pub use rama_boring::*;
     }
 
-    #[cfg(any(feature = "aws-lc", feature = "ring"))]
-    #[cfg_attr(docsrs, doc(cfg(any(feature = "aws-lc", feature = "ring"))))]
+    #[cfg(feature = "aws-lc")]
+    #[cfg_attr(docsrs, doc(cfg(feature = "aws-lc")))]
     pub mod rcgen {
         //! Re-export of the [`rcgen`] crate.
         //!

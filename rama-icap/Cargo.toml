@@ -59,7 +59,7 @@ rama-http-backend = { workspace = true }
 rama-net = { workspace = true, features = ["test-utils"] }
 rama-tls = { workspace = true }
 rama-tls-boring = { workspace = true, features = ["http"] }
-rama-tls-rustls = { workspace = true, features = ["ring"] }
+rama-tls-rustls = { workspace = true, features = ["aws-lc"] }
 tokio = { workspace = true, features = ["full", "test-util"] }
 
 [[example]]

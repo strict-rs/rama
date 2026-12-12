@@ -60,11 +60,18 @@ _ensure-rust-target-windows TARGET:
 fmt *args:
     template fmt --from "{{invocation_directory()}}" {{args}}
 
+# Format the workspace, the fuzz targets and the standalone QUIC interop projects.
+fmt-all:
+    just fmt
+    cargo fmt --manifest-path fuzz/Cargo.toml
+    just rama-quic/fmt-interop
+
 fmt-crate CRATE *ARGS:
     cargo fmt -p {{CRATE}} {{ARGS}}
 
 fmt-check *ARGS:
     cargo fmt --all --check {{ARGS}}
+    cargo fmt --manifest-path fuzz/Cargo.toml --check {{ARGS}}
     just rama-quic/fmt-interop --check {{ARGS}}
 
 fmt-check-crate CRATE *ARGS:
@@ -89,10 +96,14 @@ deny:
 # suites (`test-js-interpreter`) and the native relay fixture.
 harness-targets := "-p rama -p rama-js -p rama-pac --test 'interpreter_*' --test native-relay"
 
-# Fuzz-only code is checked separately with `check-fuzz`.
+# The fuzz targets are a crate outside the workspace, checked with `check-fuzz`.
 # Type-check the workspace or owning crate.
 check *args:
     template check --from "{{invocation_directory()}}" {{args}}
+
+# Type-check the targets `check` leaves out because they have `test = false`.
+check-harness:
+    cargo check {{harness-targets}} --all-features
 
 # type check for the fuzz targets, without nightly or a sanitizer
 check-fuzz:
@@ -101,10 +112,10 @@ check-fuzz:
 # A `VAR=value cmd` prefix is sh syntax, and the top-level `export RUSTFLAGS`
 # would win over an inherited value, so each shell sets it on the cargo call.
 _check-fuzz-unix:
-    RUSTFLAGS="--cfg fuzzing" cargo check -p rama-fuzz --all-targets
+    RUSTFLAGS="--cfg fuzzing" cargo check --manifest-path fuzz/Cargo.toml --all-targets
 
 _check-fuzz-windows:
-    $env:RUSTFLAGS = "--cfg fuzzing"; cargo check -p rama-fuzz --all-targets
+    $env:RUSTFLAGS = "--cfg fuzzing"; cargo check --manifest-path fuzz/Cargo.toml --all-targets
 
 check-crate CRATE:
     cargo check -p {{CRATE}} --all-targets --all-features
@@ -120,7 +131,7 @@ check-tier2 TARGET:
     @just _ensure-rust-target {{TARGET}}
     cargo check --locked -p rama --target {{TARGET}} --no-default-features
     cargo check --locked -p rama --target {{TARGET}} --no-default-features --features tcp,udp,dns,unix
-    cargo check --locked -p rama --target {{TARGET}} --no-default-features --features rustls,ring,http-full
+    cargo check --locked -p rama --target {{TARGET}} --no-default-features --features rustls-openssl,http-full
     cargo check --locked -p rama --target {{TARGET}} --no-default-features --features boring,http-full
     cargo check --locked -p rama --target {{TARGET}} --all-features
     cargo build --locked -p rama --target {{TARGET}} --tests --all-features
@@ -141,7 +152,7 @@ test-zigbuild-linux-gnu-sentinels TARGET="x86_64-unknown-linux-gnu.2.17":
 _zigbuild-linux-gnu-sentinels TARGET:
     cargo zigbuild --locked -p rama --tests --no-default-features --target {{TARGET}}
     just test-zigbuild-linux-gnu-native-dns {{TARGET}}
-    cargo zigbuild --locked -p rama --tests --no-default-features --features rustls,ring --target {{TARGET}}
+    cargo zigbuild --locked -p rama --tests --no-default-features --features rustls-openssl --target {{TARGET}}
     cargo zigbuild --locked -p rama --tests --no-default-features --features rustls,aws-lc --target {{TARGET}}
     cargo zigbuild --locked -p rama-examples --bin tls_boring_dynamic_certs --no-default-features --features boring,http-full --target {{TARGET}}
 
@@ -164,13 +175,12 @@ test-zigbuild-linux-gnu-smoke BINARY="target/x86_64-unknown-linux-gnu/debug/rama
     chmod +x {{BINARY}}
     {{BINARY}} --version
 
-# Cross-link every workspace target and feature. rama-fuzz is a cargo-fuzz
-# harness and gets its entry points from cargo fuzz rather than plain Cargo.
+# Cross-link every workspace target and feature.
 test-zigbuild-linux-gnu-all TARGET="x86_64-unknown-linux-gnu.2.17":
     @just _zigbuild-linux-gnu-with-native-env _zigbuild-linux-gnu-all {{TARGET}}
 
 _zigbuild-linux-gnu-all TARGET:
-    cargo zigbuild --locked --workspace --all-targets --all-features --exclude rama-fuzz --target {{TARGET}}
+    cargo zigbuild --locked --workspace --all-targets --all-features --target {{TARGET}}
 
 # Native dependencies need the target archiver, while AWS-LC's cc builder uses
 # the compiler environment supplied by cargo-zigbuild. Keep the platform shell
@@ -212,6 +222,7 @@ check-http-features:
 clippy:
     cargo clippy --workspace --all-targets --all-features -- -D warnings
     cargo clippy {{harness-targets}} --all-features -- -D warnings
+    cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
 
 clippy-beta:
     cargo +beta clippy --workspace --all-targets --all-features
@@ -244,6 +255,12 @@ _extra-checks-windows:
 doc *args:
     template doc --from "{{invocation_directory()}}" {{args}}
 
+# Build the workspace docs. `rama-cli` documents a binary named `rama`, which would collide
+# with the `rama` library, so it gets a run of its own; `qa-xpc-apple` documents `rama-net-apple-xpc`.
+doc-workspace:
+    cargo doc --all-features --no-deps --workspace --exclude rama-cli --exclude rama-net-apple-xpc
+    just doc-crate rama-cli
+
 doc-crate CRATE:
     cargo doc --all-features --no-deps -p {{CRATE}}
 
@@ -264,11 +281,16 @@ docsrs-check-native:
 hack:
     template hack
 
+# Type-check each workspace feature on its own, without dev-dependencies.
+hack-check:
+    @just _ensure-installed cargo-hack cargo-hack
+    cargo hack check --each-feature --no-dev-deps --workspace
+
 # Run nextest unit and integration tests.
 test *args:
     template test --from "{{invocation_directory()}}" {{args}}
 
-# Run crypto and TLS tests with each backend isolated (or choose rustcrypto/ring/aws-lc/boring/large-dates).
+# Run crypto and TLS tests with each backend isolated (or choose rustcrypto/openssl/aws-lc/boring/large-dates).
 test-crypto BACKEND="all" *ARGS:
     @just _ensure-installed cargo-nextest cargo-nextest
     bash scripts/test-crypto.sh {{BACKEND}} {{ARGS}}
@@ -347,10 +369,10 @@ _test-loom-windows:
     $env:RUSTFLAGS = "--cfg loom -Dwarnings"; cargo nextest run --all-features -p rama-utils
     $env:LOOM_MAX_PREEMPTIONS = "3"; $env:RUSTFLAGS = "--cfg rama_loom -Dwarnings"; cargo nextest run --release --all-features -p rama-core -E 'test(loom_tests)'
 
-qq: sort-check fmt-check check check-fuzz check-nostd clippy doc extra-checks
+qq: sort-check fmt-check check check-harness check-fuzz check-nostd clippy doc-workspace extra-checks
     just rama-quic/qq
 
-qa: qq test test-no-default-features test-doc deny test-tools
+qa: qq test test-crypto test-no-default-features test-doc deny test-tools
 
 # On-device Android tests on an attached device or emulator (booted when absent).
 test-android FILTER="":
@@ -453,7 +475,7 @@ test-ffi-apple-full: qa-ffi-apple test-e2e-ffi-apple test-e2e-ffi-swift qa-xpc-a
 qa-quic-stress:
     just rama-quic/qa-stress
 
-qa-full: qa qa-quic-stress qa-quic-interop qa-dial9 qa-dial9-tokio-unstable hack test-ignored test-ignored-release test-loom fuzz-60s check-links qa-miri-udp
+qa-full: qa qa-quic-stress qa-quic-interop qa-dial9 qa-dial9-tokio-unstable hack-check test-ignored test-ignored-release test-loom fuzz-60s check-links qa-miri-udp
 
 bench-e2e-http-client-server *ARGS:
     just scripts/bench/http {{ARGS}}
@@ -463,6 +485,7 @@ clean: clean-rust clean-ffi-apple clean-quic clean-python clean-js
 clean-rust:
     cargo clean
     cargo clean --target-dir examples/target
+    cargo clean --manifest-path fuzz/Cargo.toml
 
 clean-ffi-apple:
     just ./ffi/apple/examples/transparent_proxy/clean
@@ -542,7 +565,7 @@ fuzz-full:
     just fuzz/full
 
 bench *ARGS:
-    cargo bench --features=http-full,grpc,rustls,aws-lc,boring,socks5,ua,udp,quic,test-utils,rss,fuzz-utils,unix {{ARGS}}
+    cargo bench --features=http-full,grpc,rustls-aws-lc,boring,socks5,ua,udp,quic,test-utils,rss,fuzz-utils,unix {{ARGS}}
 
 bench-icap *ARGS:
     cargo bench -p rama-icap --features=http --bench icap -- {{ARGS}}

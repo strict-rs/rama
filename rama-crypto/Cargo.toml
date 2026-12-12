@@ -23,7 +23,7 @@ targets = ["x86_64-unknown-linux-gnu"]
 default = []
 inspect = ["dep:rama-inspect", "dep:tokio", "dep:parking_lot"]
 aws-lc = ["dep:aws-lc-rs", "rcgen/aws_lc_rs", "x509-parser/verify-aws"]
-ring = ["dep:ring", "rcgen/ring", "x509-parser/verify"]
+openssl = ["dep:openssl"]
 boring = ["dep:rama-boring"]
 native-certs = [
     "dep:webpki-root-certs",
@@ -60,6 +60,7 @@ windows-sys = { workspace = true, optional = true, features = ["Win32_Foundation
 aws-lc-rs = { workspace = true, optional = true }
 base64 = { workspace = true, default-features = true }
 hmac = { workspace = true }
+openssl = { workspace = true, optional = true }
 parking_lot = { workspace = true, optional = true }
 rama-boring = { workspace = true, optional = true }
 rama-core = { workspace = true, features = ["std"] }
@@ -68,7 +69,6 @@ rama-net = { workspace = true, features = ["std"] }
 rama-utils = { workspace = true, features = ["std"] }
 rand = { workspace = true }
 rcgen = { workspace = true, optional = true }
-ring = { workspace = true, optional = true, features = ["std"] }
 rustls-pki-types = { workspace = true, features = ["std"] }
 serde = { workspace = true }
 serde_json = { workspace = true }

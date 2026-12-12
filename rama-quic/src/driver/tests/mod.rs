@@ -1,6 +1,7 @@
 #![cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 
 use rama_utils::octets;
@@ -42,7 +43,7 @@ mod admission;
 mod closing;
 mod early_data;
 mod owned;
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 mod resumption;
 mod server_sessions;
 

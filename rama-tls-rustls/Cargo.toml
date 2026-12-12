@@ -25,11 +25,9 @@ http = ["rama-tls/http"]
 aws-lc = [
     "rustls/aws_lc_rs",
     "tokio-rustls/aws_lc_rs",
-    "rcgen/aws_lc_rs",
-    "rustls/prefer-post-quantum",
     "rama-crypto/aws-lc",
 ]
-ring = ["rustls/ring", "tokio-rustls/ring", "rcgen/ring", "rama-crypto/ring"]
+openssl = ["dep:rustls-openssl", "rama-crypto/openssl"]
 # Optional [dial9] runtime telemetry support.
 #
 #
@@ -46,14 +44,15 @@ rama-crypto = { workspace = true, features = ["native-certs"] }
 rama-net = { workspace = true, features = ["std"] }
 rama-tls = { workspace = true, features = ["native-certs"] }
 rama-utils = { workspace = true, features = ["std"] }
-rcgen = { workspace = true, optional = true }
 rustls = { workspace = true }
+rustls-openssl = { workspace = true, optional = true }
 rustls-webpki = { workspace = true }
 tokio = { workspace = true, features = ["macros", "io-std", "rt-multi-thread"] }
 tokio-rustls = { workspace = true }
 webpki-roots = { workspace = true }
 
 [dev-dependencies]
+rcgen = { workspace = true, features = ["aws_lc_rs"] }
 
 [lints]
 workspace = true

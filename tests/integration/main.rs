@@ -21,23 +21,18 @@ mod tls_close_notify;
 #[cfg(all(
     feature = "boring",
     feature = "rustls",
-    any(feature = "ring", feature = "aws-lc")
+    any(feature = "aws-lc", feature = "rustls-openssl")
 ))]
 mod native_trust_reload;
 
 #[cfg(all(
     feature = "boring",
     feature = "rustls",
-    any(feature = "ring", feature = "aws-lc")
+    any(feature = "aws-lc", feature = "rustls-openssl")
 ))]
 mod tls_ip_identity;
 
-#[cfg(all(
-    feature = "quic",
-    feature = "boring",
-    feature = "rustls",
-    feature = "aws-lc"
-))]
+#[cfg(all(feature = "quic", feature = "boring", feature = "rustls-aws-lc"))]
 mod quic_ip_identity;
 
 #[cfg(all(
@@ -76,7 +71,8 @@ mod ua_h3_settings;
     feature = "quic",
     any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "ring", feature = "aws-lc"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )
 ))]
 mod h3_early_data;
@@ -87,7 +83,11 @@ mod http_version_compat;
 #[cfg(all(feature = "http-full", feature = "boring", feature = "quic"))]
 mod masque;
 
-#[cfg(all(feature = "http-full", feature = "rustls", feature = "ring"))]
+#[cfg(all(
+    feature = "http-full",
+    feature = "rustls-openssl",
+    feature = "test-utils"
+))]
 mod pool_stack;
 
 #[cfg(all(feature = "http-full", feature = "boring", feature = "quic"))]

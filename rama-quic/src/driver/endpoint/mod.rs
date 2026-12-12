@@ -31,7 +31,7 @@ use rama_utils::octets;
 use rustc_hash::FxHashMap;
 use tokio::sync::{Notify, futures::Notified};
 
-#[cfg(all(test, any(feature = "boring", feature = "aws-lc", feature = "ring")))]
+#[cfg(all(test, any(feature = "boring", feature = "aws-lc", feature = "openssl")))]
 use crate::proto::{self as proto};
 use crate::{
     driver::{
@@ -264,7 +264,8 @@ impl Endpoint {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn advertised_preferred(&self) -> Vec<SocketAddr> {
@@ -1291,7 +1292,8 @@ impl EndpointRef {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn hold_route_installs(&self) {
@@ -1304,7 +1306,8 @@ impl EndpointRef {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn refuse_route_installs(&self) {
@@ -1327,7 +1330,8 @@ impl EndpointRef {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn release_route_installs(&self) {
@@ -1841,7 +1845,7 @@ impl State {
     }
 
     /// Queue a stateless response on the active socket (tests).
-    #[cfg(all(test, any(feature = "boring", feature = "aws-lc", feature = "ring")))]
+    #[cfg(all(test, any(feature = "boring", feature = "aws-lc", feature = "openssl")))]
     fn respond_active(&mut self, transmit: proto::Transmit, response_buffer: &[u8]) {
         let Some(id) = self.sockets.live().map(SocketRegistry::active_id) else {
             return;
@@ -1849,7 +1853,7 @@ impl State {
         self.respond(id, transmit, response_buffer);
     }
 
-    #[cfg(all(test, any(feature = "boring", feature = "aws-lc", feature = "ring")))]
+    #[cfg(all(test, any(feature = "boring", feature = "aws-lc", feature = "openssl")))]
     /// Queue a stateless response on socket `on` and wake the driver to send it.
     fn respond(&mut self, on: SocketId, transmit: proto::Transmit, response_buffer: &[u8]) {
         self.sockets.respond(on, transmit, response_buffer);
@@ -2580,7 +2584,7 @@ struct PollProgress {
     error: Option<io::Error>,
 }
 
-#[cfg(all(test, any(feature = "boring", feature = "aws-lc", feature = "ring")))]
+#[cfg(all(test, any(feature = "boring", feature = "aws-lc", feature = "openssl")))]
 impl PollProgress {
     /// Tests: the poll as a result, discarding progress when the socket failed.
     fn into_result(self) -> io::Result<Self> {
@@ -2592,5 +2596,5 @@ impl PollProgress {
 }
 
 #[cfg(test)]
-#[cfg(any(feature = "boring", feature = "ring", feature = "aws-lc"))]
+#[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
 mod tests;

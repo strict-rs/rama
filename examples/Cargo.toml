@@ -60,7 +60,7 @@ required-features = ["http-full", "boring", "acme"]
 [[bin]]
 name = "acme_tls_challenge_using_rustls"
 path = "src/acme_tls_challenge_using_rustls.rs"
-required-features = ["http-full", "rustls", "acme"]
+required-features = ["http-full", "rustls-aws-lc", "acme"]
 
 [[bin]]
 name = "quic_terminating_relay"
@@ -180,7 +180,7 @@ required-features = ["http-full", "boring"]
 [[bin]]
 name = "http_mitm_proxy_rustls"
 path = "src/http_mitm_proxy_rustls.rs"
-# ensure to also enable at least one of following features: aws-lc, ring
+# enable this through one of the following features: rustls-aws-lc, rustls-openssl
 # in order to test this example we cannot add this to required features, sorry
 required-features = ["http-full", "rustls"]
 
@@ -317,17 +317,17 @@ required-features = ["http-full", "boring"]
 [[bin]]
 name = "https_connect_proxy"
 path = "src/https_connect_proxy.rs"
-required-features = ["http-full", "rustls", "aws-lc"]
+required-features = ["http-full", "rustls-aws-lc"]
 
 [[bin]]
 name = "https_web_service_with_hsts"
 path = "src/https_web_service_with_hsts.rs"
-required-features = ["http-full", "rustls", "aws-lc"]
+required-features = ["http-full", "rustls-aws-lc"]
 
 [[bin]]
 name = "mtls_tunnel_and_service"
 path = "src/mtls_tunnel_and_service.rs"
-required-features = ["http-full", "rustls", "aws-lc"]
+required-features = ["http-full", "rustls-aws-lc"]
 
 [[bin]]
 name = "tls_mitm_relay_client_auth"
@@ -438,17 +438,17 @@ required-features = ["boring", "http-full"]
 [[bin]]
 name = "tls_rustls_cert_pinning"
 path = "src/tls_rustls_cert_pinning.rs"
-required-features = ["rustls", "aws-lc", "http-full"]
+required-features = ["rustls-aws-lc", "http-full"]
 
 [[bin]]
 name = "tls_rustls_dynamic_certs"
 path = "src/tls_rustls_dynamic_certs.rs"
-required-features = ["rustls", "aws-lc", "http-full"]
+required-features = ["rustls-aws-lc", "http-full"]
 
 [[bin]]
 name = "tls_rustls_dynamic_config"
 path = "src/tls_rustls_dynamic_config.rs"
-required-features = ["rustls", "aws-lc", "http-full"]
+required-features = ["rustls-aws-lc", "http-full"]
 
 [[bin]]
 name = "tls_boring_termination"
@@ -458,7 +458,7 @@ required-features = ["boring", "haproxy", "http-full"]
 [[bin]]
 name = "tls_rustls_termination"
 path = "src/tls_rustls_termination.rs"
-required-features = ["rustls", "aws-lc", "haproxy", "http-full"]
+required-features = ["rustls-aws-lc", "haproxy", "http-full"]
 
 [[bin]]
 name = "fastcgi_reverse_proxy"
@@ -468,7 +468,7 @@ required-features = ["http-full", "fastcgi"]
 [[bin]]
 name = "fastcgi_php_gateway"
 path = "src/gateway/fastcgi-php/gateway/main.rs"
-required-features = ["http-full", "fastcgi", "rustls", "aws-lc"]
+required-features = ["http-full", "fastcgi", "rustls-aws-lc"]
 
 [[bin]]
 name = "fastcgi_php_migration"
@@ -606,9 +606,10 @@ icap = ["rama/icap"]
 tls = ["rama/tls"]
 quic-tls = []
 boring = ["rama/boring", "quic-tls"]
-rustls = ["rama/rustls", "quic-tls"]
+rustls = ["rama/rustls"]
+rustls-aws-lc = ["rama/rustls-aws-lc", "aws-lc", "quic-tls", "rustls"]
+rustls-openssl = ["rama/rustls-openssl", "quic-tls", "rustls"]
 aws-lc = ["rama/aws-lc"]
-ring = ["rama/ring"]
 acme = ["rama/acme"]
 compression = ["rama/compression"]
 socks5 = ["rama/socks5"]

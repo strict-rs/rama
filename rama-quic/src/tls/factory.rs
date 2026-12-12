@@ -3,7 +3,7 @@ use std::{fmt, sync::Arc};
 use rama_core::{extensions::Extensions, futures::future::BoxFuture};
 use rama_crypto::pki_types::CertificateDer;
 use rama_net::tls::ServerName;
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 use rama_tls::client::TlsClientSni;
 use rama_tls::{
     client::{TlsClientConfig, TlsClientConfigProvider},
@@ -19,7 +19,7 @@ use {
         BoringTlsConnectorConfig,
     },
 };
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 use {
     crate::{profile::capture, proto::crypto::rustls as rustls_crypto},
     rama_core::error::{BoxError, BoxErrorExt as _},
@@ -35,7 +35,8 @@ use {
 };
 #[cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 use {
     rama_core::combinators::Either,
@@ -46,7 +47,7 @@ use {
 
 #[cfg(all(feature = "boring", feature = "ua"))]
 use crate::profile::replay::has_captured_tls;
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 use crate::tls::ClientSessionPolicy;
 use crate::{
     ClientConfig, ServerConfig,
@@ -155,7 +156,8 @@ pub fn acquire_cached_client_config<P: QuicClientConfigProvider + ?Sized>(
 
 #[cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 // Static policies are already part of the pool ID. Only a reloadable source
 // needs the particular verifier used by this handshake to distinguish rotations.
@@ -179,22 +181,23 @@ pub trait QuicServerConfigProvider: fmt::Debug + Send + Sync {
 /// Select the feature-default configuration provider once when constructing a connector.
 /// Rustls with an enabled cryptographic implementation is preferred, then BoringSSL.
 pub fn default_tls_provider() -> Result<Arc<dyn QuicClientConfigProvider>, TlsConfigError> {
-    #[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+    #[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
     {
         Ok(Arc::new(RustlsTlsProvider::new(
-            rustls_crypto::configured_provider(),
+            rustls_crypto::checked_provider()?,
         )))
     }
     #[cfg(all(
         feature = "boring",
-        not(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))
+        not(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))
     ))]
     {
         Ok(Arc::new(BoringTlsProvider::new()))
     }
     #[cfg(not(any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )))]
     {
         Err(TlsConfigError::BackendUnavailable)
@@ -203,15 +206,16 @@ pub fn default_tls_provider() -> Result<Arc<dyn QuicClientConfigProvider>, TlsCo
 
 /// Rustls QUIC configuration factory with an explicitly supplied cryptographic provider.
 ///
-/// The adapter still requires the `ring` or `aws-lc` feature for its packet crypto.
+/// The selected Rustls provider supplies negotiated packet protection. Each built-in
+/// profile uses the same native library for QUIC token protection and Retry integrity.
 /// Supplying a provider here does not install or use Rustls's process-wide default.
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 #[derive(Debug, Clone)]
 pub struct RustlsTlsProvider {
     crypto: Arc<CryptoProvider>,
 }
 
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 impl RustlsTlsProvider {
     /// Select Rustls's native cryptographic provider for this adapter.
     ///
@@ -284,7 +288,7 @@ impl RustlsTlsProvider {
     }
 }
 
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 impl TlsClientConfigProvider for RustlsTlsProvider {
     fn pool_id(&self, extensions: &Extensions) -> Option<TlsPoolId> {
         RustlsTlsConnectorConfig::from_extensions(extensions).pool_id()
@@ -299,7 +303,7 @@ impl TlsClientConfigProvider for RustlsTlsProvider {
     }
 }
 
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 impl QuicClientConfigProvider for RustlsTlsProvider {
     fn acquire_client_config(
         &self,
@@ -367,7 +371,7 @@ impl QuicClientConfigProvider for RustlsTlsProvider {
     }
 }
 
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 impl QuicServerConfigProvider for RustlsTlsProvider {
     fn server_config(
         &self,
@@ -380,7 +384,7 @@ impl QuicServerConfigProvider for RustlsTlsProvider {
     }
 }
 
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 impl KeyProvider for RustlsTlsProvider {
     type Header = Box<dyn HeaderKey>;
     type Packet = Box<dyn PacketKey>;
@@ -616,22 +620,23 @@ impl ServerConfig {
 
 /// Select the feature-default server configuration provider.
 pub fn default_server_tls_provider() -> Result<Arc<dyn QuicServerConfigProvider>, TlsConfigError> {
-    #[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+    #[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
     {
         Ok(Arc::new(RustlsTlsProvider::new(
-            rustls_crypto::configured_provider(),
+            rustls_crypto::checked_provider()?,
         )))
     }
     #[cfg(all(
         feature = "boring",
-        not(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))
+        not(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))
     ))]
     {
         Ok(Arc::new(BoringTlsProvider::new()))
     }
     #[cfg(not(any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )))]
     {
         Err(TlsConfigError::BackendUnavailable)
@@ -641,8 +646,7 @@ pub fn default_server_tls_provider() -> Result<Arc<dyn QuicServerConfigProvider>
 #[cfg(all(
     test,
     feature = "boring",
-    feature = "rustls",
-    any(feature = "aws-lc", feature = "ring")
+    any(feature = "rustls-aws-lc", feature = "rustls-openssl")
 ))]
 mod tests {
     #[cfg(any(target_vendor = "apple", windows))]

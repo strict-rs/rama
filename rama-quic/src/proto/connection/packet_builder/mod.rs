@@ -522,7 +522,8 @@ impl PacketBuilder {
     test,
     any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )
 ))]
 mod tests;
@@ -531,7 +532,8 @@ mod tests;
     test,
     any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "ring", feature = "aws-lc"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )
 ))]
 mod token_budget_tests {

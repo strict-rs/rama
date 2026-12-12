@@ -67,7 +67,7 @@ want = { workspace = true }
 quickcheck = { workspace = true }
 rama-error = { workspace = true, default-features = true }
 rama-http = { workspace = true, features = ["compression"] }
-rama-quic = { workspace = true, features = ["rustls", "ring", "test-utils"] }
+rama-quic = { workspace = true, features = ["rustls-aws-lc", "test-utils"] }
 rama-tls = { workspace = true }
 rama-udp = { workspace = true, features = ["test-utils"] }
 serde_json = { workspace = true }

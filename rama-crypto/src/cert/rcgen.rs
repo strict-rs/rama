@@ -1,9 +1,9 @@
-//! rcgen-backed certificate generation (feature `aws-lc` / `ring`).
+//! Certificate generation using rcgen's AWS-LC backend.
 
 use std::time::SystemTime;
 
 use rama_core::error::{BoxError, BoxErrorExt as _, ErrorContext};
-use rcgen::{PublicKeyData as _, SanType};
+use rcgen::{KeyPair, PublicKeyData as _, SanType};
 use time::{OffsetDateTime, SignedDuration};
 
 use super::{
@@ -14,11 +14,15 @@ use super::{
 };
 use crate::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 
+fn serialize_key(key: &KeyPair) -> PrivateKeyDer<'static> {
+    PrivatePkcs8KeyDer::from(key.serialize_der()).into()
+}
+
 pub(super) fn validate_certificate_authority_key(
     certificate: &CertificateDer<'_>,
     private_key: &PrivateKeyDer<'_>,
 ) -> Result<(), BoxError> {
-    let key = rcgen::KeyPair::try_from(private_key).context("parse CA private key")?;
+    let key = KeyPair::try_from(private_key).context("parse CA private key")?;
     let (_, certificate) = x509_parser::parse_x509_certificate(certificate.as_ref())
         .context("parse CA certificate")?;
     if key.subject_public_key_info() != certificate.public_key().raw {
@@ -45,26 +49,8 @@ pub(super) fn validate_certificate_authority_chain(
     Ok(())
 }
 
-fn signature_algorithm(
-    kind: CertificateKeyKind,
-) -> Result<&'static rcgen::SignatureAlgorithm, BoxError> {
-    match kind {
-        CertificateKeyKind::EcP256 => Ok(&rcgen::PKCS_ECDSA_P256_SHA256),
-        CertificateKeyKind::EcP384 => Ok(&rcgen::PKCS_ECDSA_P384_SHA384),
-        #[cfg(feature = "aws-lc")]
-        CertificateKeyKind::EcP521 => Ok(&rcgen::PKCS_ECDSA_P521_SHA512),
-        #[cfg(not(feature = "aws-lc"))]
-        CertificateKeyKind::EcP521 => Err(BoxError::from_static_str(
-            "EC P-521 key generation requires the aws-lc certificate provider",
-        )),
-        CertificateKeyKind::Ed25519 => Ok(&rcgen::PKCS_ED25519),
-        CertificateKeyKind::Rsa2048 | CertificateKeyKind::Rsa4096 => Ok(&rcgen::PKCS_RSA_SHA256),
-    }
-}
-
-fn generate_key(kind: CertificateKeyKind) -> Result<rcgen::KeyPair, BoxError> {
-    #[cfg(feature = "aws-lc")]
-    match kind {
+fn generate_key(kind: CertificateKeyKind) -> Result<KeyPair, BoxError> {
+    let algorithm = match kind {
         CertificateKeyKind::Rsa2048 => {
             return rcgen::KeyPair::generate_rsa_for(
                 &rcgen::PKCS_RSA_SHA256,
@@ -79,19 +65,12 @@ fn generate_key(kind: CertificateKeyKind) -> Result<rcgen::KeyPair, BoxError> {
             )
             .context("generate RSA-4096 key pair");
         }
-        _ => {}
-    }
-    #[cfg(not(feature = "aws-lc"))]
-    if matches!(
-        kind,
-        CertificateKeyKind::Rsa2048 | CertificateKeyKind::Rsa4096
-    ) {
-        return Err(BoxError::from_static_str(
-            "RSA key generation requires the aws-lc or boring certificate provider",
-        ));
-    }
-    rcgen::KeyPair::generate_for(signature_algorithm(kind)?)
-        .context("generate certificate key pair")
+        CertificateKeyKind::EcP256 => &rcgen::PKCS_ECDSA_P256_SHA256,
+        CertificateKeyKind::EcP384 => &rcgen::PKCS_ECDSA_P384_SHA384,
+        CertificateKeyKind::EcP521 => &rcgen::PKCS_ECDSA_P521_SHA512,
+        CertificateKeyKind::Ed25519 => &rcgen::PKCS_ED25519,
+    };
+    KeyPair::generate_for(algorithm).context("generate certificate key pair")
 }
 
 fn duration(value: std::time::Duration) -> Result<SignedDuration, BoxError> {
@@ -263,10 +242,7 @@ pub fn generate_server_auth(
             let cert = leaf_params(&request, LeafCertUsage::ServerAuth)?
                 .self_signed(&key)
                 .context("self-signed leaf: generate certificate")?;
-            Ok((
-                vec![cert.into()],
-                PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
-            ))
+            Ok((vec![cert.into()], serialize_key(&key)))
         }
         GeneratedServerAuthConfig::GeneratedCa { ca, leaf } => {
             let ca = generate_certificate_authority(ca)?;
@@ -283,10 +259,7 @@ pub fn generate_certificate_authority(
     let cert = ca_params(&config)?
         .self_signed(&key)
         .context("certificate authority: generate self-signed certificate")?;
-    CertificateAuthorityData::try_new(
-        vec![cert.into()],
-        PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
-    )
+    CertificateAuthorityData::try_new(vec![cert.into()], serialize_key(&key))
 }
 
 pub fn issue_certificate_authority_leaf(
@@ -309,7 +282,7 @@ pub(super) fn issue_certificate_authority_leaf_with_usage(
     inherit_ca_organisation(issuer_cert, &mut request);
     validate_certificate_authority_key(issuer_cert, &ca.private_key)?;
 
-    let issuer_key = rcgen::KeyPair::try_from(&ca.private_key)
+    let issuer_key = KeyPair::try_from(&ca.private_key)
         .context("certificate authority: parse issuer private key")?;
     let issuer = rcgen::Issuer::from_ca_cert_der(issuer_cert, issuer_key)
         .context("certificate authority: parse issuer certificate")?;
@@ -325,10 +298,25 @@ pub(super) fn issue_certificate_authority_leaf_with_usage(
     let mut chain = Vec::with_capacity(ca.certificate_chain.len() + 1);
     chain.push(leaf.into());
     chain.extend(ca.certificate_chain.iter().cloned());
-    Ok((
-        chain,
-        PrivatePkcs8KeyDer::from(leaf_key.serialize_der()).into(),
-    ))
+    Ok((chain, serialize_key(&leaf_key)))
+}
+
+/// Generate a self-signed certificate with client authentication usage.
+///
+/// # Errors
+///
+/// Returns an error if the key or certificate cannot be generated.
+pub(super) fn self_signed_client_auth()
+-> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), BoxError> {
+    let key = generate_key(CertificateKeyKind::EcP256)?;
+    let mut params = rcgen::CertificateParams::new(Vec::new())
+        .context("create self-signed client certificate parameters")?;
+    params.is_ca = rcgen::IsCa::NoCa;
+    params.extended_key_usages = vec![rcgen::ExtendedKeyUsagePurpose::ClientAuth];
+    let certificate = params
+        .self_signed(&key)
+        .context("sign client certificate")?;
+    Ok((vec![certificate.into()], serialize_key(&key)))
 }
 
 #[cfg(test)]

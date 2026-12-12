@@ -141,7 +141,7 @@ impl EasyHttpWebClient<(), (), ()> {
 /// Rama's default asynchronous HTTP(S) client, including its default
 /// multiplexing connection pool.
 ///
-/// With BoringSSL or Rustls plus `ring`/`aws-lc`, HTTP/3 is available through
+/// With BoringSSL or Rustls with AWS-LC or OpenSSL, HTTP/3 is available through
 /// alternative-service discovery or an explicit HTTP/3 request. Its shared UDP
 /// endpoint is bound lazily, so constructing the client requires no runtime.
 ///
@@ -648,7 +648,10 @@ mod tests {
     /// origin request whether or not that one carries the same overrides.
     #[cfg(any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        all(
+            feature = "rustls",
+            any(feature = "aws-lc", feature = "rustls-openssl")
+        )
     ))]
     fn assert_tunnel_serves_the_same_proxy(
         conn: &crate::extensions::Extensions,
@@ -2235,7 +2238,10 @@ mod tests {
         assert_eq!(attempts.lock().as_slice(), ["proxy", "direct", "direct"]);
     }
 
-    #[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+    #[cfg(all(
+        feature = "rustls",
+        any(feature = "aws-lc", feature = "rustls-openssl")
+    ))]
     #[tokio::test]
     async fn rustls_https_proxy_alpn_is_scoped_across_connect() {
         use crate::{
@@ -2421,7 +2427,10 @@ mod tests {
             .expect("origin completion signal");
     }
 
-    #[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+    #[cfg(all(
+        feature = "rustls",
+        any(feature = "aws-lc", feature = "rustls-openssl")
+    ))]
     #[tokio::test]
     async fn rustls_proxy_alpn_never_reaches_a_no_alpn_origin() {
         use crate::{

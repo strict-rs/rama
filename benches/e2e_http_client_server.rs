@@ -1,5 +1,5 @@
 //! ```sh
-//! cargo bench --bench e2e_http_client_server --features http-full,rustls,aws-lc,boring,socks5,quic,unix
+//! cargo bench --bench e2e_http_client_server --features http-full,rustls-aws-lc,boring,socks5,quic,unix
 //! ```
 
 #![expect(

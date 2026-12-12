@@ -1,7 +1,7 @@
 # Low-level Cargo primitives retained for direct diagnostic use.
 alias.xtest   = ["test",   "--workspace", "--all-targets", "--all-features"]
 
-alias.xcheck  = ["check",  "--workspace", "--all-targets", "--all-features", "--locked"]
+alias.xcheck  = ["check",  "--workspace", "--all-targets", "--all-features"]
 
 alias.xclippy = ["clippy", "--workspace", "--all-targets", "--all-features"]
 
@@ -16,7 +16,7 @@ term.color   = "auto"
 # Repository-specific extensions live in the `stask` crate. `cargo stask x`
 # expands to `cargo run --package stask --quiet -- x`; standard workflows use
 # the installed `template` binary instead.
-alias.stask   = ["run", "--package", "stask", "--quiet", "--"]
+alias.stask   = ["run", "--manifest-path", "stask/Cargo.toml", "--target-dir", "target", "--quiet", "--"]
 
 # Shared compiler flags for every workspace compilation.
 build.rustflags = ["--cfg=tokio_unstable"]

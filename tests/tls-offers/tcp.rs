@@ -24,7 +24,10 @@ use tokio::io::DuplexStream;
 
 #[cfg(feature = "boring")]
 use rama::tls::boring::client::TlsConnector as BoringConnector;
-#[cfg(all(feature = "rustls", any(feature = "ring", feature = "aws-lc")))]
+#[cfg(all(
+    feature = "rustls",
+    any(feature = "aws-lc", feature = "rustls-openssl")
+))]
 use rama::tls::rustls::client::TlsConnector as RustlsConnector;
 
 /// One in-memory transport; the peer reassembles the native TLS engine's first hello.
@@ -179,7 +182,10 @@ async fn boring_request_alpn_survives_native_connection_setup() {
     .unwrap();
 }
 
-#[cfg(all(feature = "rustls", any(feature = "ring", feature = "aws-lc")))]
+#[cfg(all(
+    feature = "rustls",
+    any(feature = "aws-lc", feature = "rustls-openssl")
+))]
 #[tokio::test]
 async fn rustls_request_alpn_survives_native_connection_setup() {
     request_offers(|transport| {

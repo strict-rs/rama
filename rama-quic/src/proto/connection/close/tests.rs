@@ -39,7 +39,8 @@ fn the_gap_between_close_responses_saturates() {
     test,
     any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "ring", feature = "aws-lc"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )
 ))]
 mod packet_budget_tests {

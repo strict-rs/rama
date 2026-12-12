@@ -4,7 +4,7 @@ These standalone projects exercise Rama's QUIC client and server against
 independent implementations. They live outside the main Cargo workspace.
 See the [QUIC justfile](../justfile) for QA recipes and backend selection.
 
-The Quinn, quiche, aioquic projects and runner accept `boring`, `rustls-ring`, or
+The Quinn, quiche, aioquic projects and runner accept `boring`, `rustls-openssl`, or
 `rustls-aws-lc` as their Rama backend feature. Selection is explicit even when the peer enables another TLS
 implementation. The Boring runs cover both roles, including resumption, early-data
 acceptance/rejection where the peer supports it, and certificate failures. An aioquic
@@ -13,7 +13,7 @@ unsupported in the shared inventory. Boring rejects early data by changing
 the transport context bound to a ticket while retaining its native ticket keys.
 
 `just rama-quic/qa-boring-isolation` checks dependency trees, including test fixtures.
-Boring runs exclude the Rustls engine, ring, and AWS-LC from Rama's dependencies.
+Boring runs exclude the Rustls engine, OpenSSL, and AWS-LC from Rama's dependencies.
 Quinn's own Rustls peer is checked separately from Rama's dependency subtree.
 The Docker runner accepts `--backend` with the same three choices.
 
@@ -36,7 +36,7 @@ The Docker runner accepts `--backend` with the same three choices.
   cargo test --manifest-path rama-quic/e2e/http-interop/Cargo.toml --features boring --test early_data -- --ignored
   ```
 
-  Use `rustls-ring` or `rustls-aws-lc` to select another Rama TLS backend.
+  Use `rustls-openssl` or `rustls-aws-lc` to select another Rama TLS backend.
 - [External GnuTLS provider](gnutls-interop/): tests against aioquic with all
   built-in Rama backends disabled; `just rama-quic/qa-interop-gnutls`.
 

@@ -18,14 +18,18 @@ use std::time::Duration;
 use rama::{
     Layer, Service, ServiceInput,
     bytes::Bytes,
-    error::{BoxError, BoxErrorExt as _},
+    error::{BoxError, BoxErrorExt as _, ErrorContext as _},
     futures::stream,
     graceful::WeakScope,
     http::{Body, Request, Response, server::HttpServer},
     service::service_fn,
     tls::rustls::{
         dep::{
-            rustls::{ClientConfig, crypto::aws_lc_rs, pki_types::ServerName},
+            rustls::{
+                ClientConfig,
+                crypto::{CryptoProvider, aws_lc_rs},
+                pki_types::ServerName,
+            },
             tokio_rustls::TlsConnector,
         },
         server::TlsAcceptorLayer,
@@ -36,9 +40,12 @@ use rama_tls::server::TlsServerConfig;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _, duplex};
 
 #[tokio::test]
-async fn server_sends_close_notify_when_response_body_errors() {
-    // rustls needs a process-default crypto provider for `ClientConfig::builder`.
+async fn server_sends_close_notify_when_response_body_errors() -> Result<(), BoxError> {
+    // The Rama acceptor uses the process default. Pass that provider to the native client too.
     _ = aws_lc_rs::default_provider().install_default();
+    let provider = CryptoProvider::get_default()
+        .cloned()
+        .context("rustls crypto provider for the close-notify test")?;
 
     let acceptor_data = TlsServerConfig::default_http().unwrap();
 
@@ -67,7 +74,8 @@ async fn server_sends_close_notify_when_response_body_errors() {
     });
 
     // ----- client: rustls connect (no verify) + read until EOF / error -----
-    let client_config = ClientConfig::builder()
+    let client_config = ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(NoServerCertVerifier::new()))
         .with_no_client_auth();
@@ -110,4 +118,5 @@ async fn server_sends_close_notify_when_response_body_errors() {
             e.kind()
         )
     });
+    Ok(())
 }

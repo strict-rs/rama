@@ -53,7 +53,7 @@ pub use telemetry::ConnectUdpMetrics;
 
 #[cfg(all(fuzzing, feature = "fuzz-utils"))]
 pub mod fuzzing {
-    //! Byte-oriented entry points for the workspace fuzz targets.
+    //! Byte-oriented entry points for the fuzz targets.
     pub use super::socket::fuzzing::tunnel_state;
 }
 

@@ -40,9 +40,8 @@ use std::{
 use tokio::{fs, process::Command, spawn, time::timeout};
 
 #[cfg(all(
-    feature = "rustls",
-    feature = "boring",
-    any(feature = "ring", feature = "aws-lc")
+    any(feature = "rustls-aws-lc", feature = "rustls-openssl"),
+    feature = "boring"
 ))]
 use {
     parking_lot::Mutex,
@@ -347,9 +346,8 @@ async fn public_builders_reuse_h3_with_common_bodies_and_trailers() -> Result<()
 }
 
 #[cfg(all(
-    feature = "rustls",
-    feature = "boring",
-    any(feature = "ring", feature = "aws-lc")
+    any(feature = "rustls-aws-lc", feature = "rustls-openssl"),
+    feature = "boring"
 ))]
 #[tokio::test]
 #[ignore = "opens real sockets"]

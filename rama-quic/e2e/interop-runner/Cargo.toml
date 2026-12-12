@@ -18,8 +18,8 @@ path = "src/bin/server.rs"
 
 [features]
 boring = ["rama/boring", "interop-common/boring"]
-rustls-ring = ["rama/rustls", "rama/ring", "interop-common/rustls-ring"]
-rustls-aws-lc = ["rama/rustls", "rama/aws-lc", "interop-common/rustls-aws-lc"]
+rustls-openssl = ["rama/rustls-openssl", "interop-common/rustls-openssl"]
+rustls-aws-lc = ["rama/rustls-aws-lc", "interop-common/rustls-aws-lc"]
 
 [dependencies]
 clap = { version = "4.6", features = ["derive", "env"] }

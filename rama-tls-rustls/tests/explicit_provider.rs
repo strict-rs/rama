@@ -1,4 +1,4 @@
-#![cfg(any(feature = "aws-lc", feature = "ring"))]
+#![cfg(any(feature = "aws-lc", feature = "openssl"))]
 
 #[cfg(test)]
 mod tests {
@@ -37,15 +37,9 @@ mod tests {
     #[test]
     fn explicit_provider_is_independent_of_process_default() {
         assert!(CryptoProvider::get_default().is_none());
-        #[cfg(feature = "ring")]
-        #[expect(
-            deprecated,
-            reason = "the ring backend has no post-quantum key exchange"
-        )]
-        let ring = rustls::crypto::ring::default_provider();
         let providers = vec![
-            #[cfg(feature = "ring")]
-            Arc::new(ring),
+            #[cfg(feature = "openssl")]
+            Arc::new(rustls_openssl::default_provider()),
             #[cfg(feature = "aws-lc")]
             Arc::new(rustls::crypto::aws_lc_rs::default_provider()),
         ];
@@ -163,6 +157,15 @@ mod tests {
             if !client.is_handshaking() && !server.is_handshaking() {
                 assert_eq!(client.alpn_protocol(), Some(b"provider-test".as_slice()));
                 assert!(server.peer_certificates().is_some());
+                if client
+                    .negotiated_key_exchange_group()
+                    .map(rustls::crypto::SupportedKxGroup::name)
+                    != Some(rustls::NamedGroup::X25519MLKEM768)
+                {
+                    return Err(rustls::Error::General(
+                        "expected hybrid X25519MLKEM768 key exchange".into(),
+                    ));
+                }
                 return Ok(());
             }
         }

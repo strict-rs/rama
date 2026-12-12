@@ -1,6 +1,7 @@
 #![cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 #![expect(
     clippy::unwrap_used,
@@ -437,7 +438,7 @@ async fn native_root_rotation_invalidates_quic_sessions() {
     let bundle = std::path::Path::new(&bundle);
     #[cfg(feature = "boring")]
     assert_native_rotation(bundle, Arc::new(rama_quic::tls::BoringTlsProvider::new())).await;
-    #[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+    #[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
     assert_native_rotation(
         bundle,
         Arc::new(rama_quic::tls::RustlsTlsProvider::new(rustls::crypto())),
@@ -1149,7 +1150,7 @@ mod boring {
     }
 }
 
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 mod rustls {
     use rama_crypto::native_certs::bundled_root_certs;
     use rama_net::tls::ServerName;
@@ -1163,17 +1164,13 @@ mod rustls {
     use super::*;
 
     pub(super) fn crypto() -> Arc<rustls::crypto::CryptoProvider> {
-        #[cfg(feature = "aws-lc")]
+        #[cfg(feature = "rustls-aws-lc")]
         {
             Arc::new(rustls::crypto::aws_lc_rs::default_provider())
         }
-        #[cfg(not(feature = "aws-lc"))]
+        #[cfg(not(feature = "rustls-aws-lc"))]
         {
-            #[expect(
-                deprecated,
-                reason = "the ring backend has no post-quantum key exchange"
-            )]
-            let provider = rustls::crypto::ring::default_provider();
+            let provider = rama_tls_rustls::dep::rustls_openssl::default_provider();
             Arc::new(provider)
         }
     }

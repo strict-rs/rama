@@ -8,7 +8,7 @@ use crate::dep::rustls::{
 use rama_core::conversion::RamaTryFrom;
 use rama_core::telemetry::tracing;
 use rama_net::address::Host;
-#[cfg(all(test, any(feature = "aws-lc", feature = "ring")))]
+#[cfg(all(test, any(feature = "aws-lc", feature = "openssl")))]
 use rama_tls::client::TlsServerCertPin;
 #[cfg(test)]
 use rama_tls::client::TlsServerCertPinSet;
@@ -185,9 +185,9 @@ impl ServerCertVerifier for NoServerCertVerifier {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[cfg(any(feature = "aws-lc", feature = "ring"))]
+    #[cfg(any(feature = "aws-lc", feature = "openssl"))]
     use crate::dep::rustls::{RootCertStore, client::WebPkiServerVerifier};
-    #[cfg(any(feature = "aws-lc", feature = "ring"))]
+    #[cfg(any(feature = "aws-lc", feature = "openssl"))]
     use rama_crypto::cert::{GeneratedServerAuthConfig, generate_server_auth};
     use rama_net::address::Domain;
     use std::assert_matches;
@@ -393,17 +393,21 @@ mod tests {
         assert_eq!(child.0.load(Ordering::Relaxed), 0);
     }
 
-    #[cfg(any(feature = "aws-lc", feature = "ring"))]
+    #[cfg(any(feature = "aws-lc", feature = "openssl"))]
     #[test]
     fn matching_pin_still_requires_child_verification() {
-        crate::ensure_default_crypto_provider();
         let (chain, _) = generate_server_auth(GeneratedServerAuthConfig::default()).unwrap();
         let leaf = chain[0].clone();
         let ca = chain[1].clone();
         let mut roots = RootCertStore::empty();
         roots.add(ca.clone()).unwrap();
-        let child = WebPkiServerVerifier::builder(Arc::new(roots))
-            .build()
+        let child = crate::default_crypto_provider()
+            .and_then(|provider| {
+                Ok(
+                    WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider)
+                        .build()?,
+                )
+            })
             .unwrap();
         let verifier = PinnedServerCertVerifier::new(TlsServerCertPins::new(leaf.clone()), child);
 
@@ -427,17 +431,21 @@ mod tests {
         result.unwrap_err();
     }
 
-    #[cfg(any(feature = "aws-lc", feature = "ring"))]
+    #[cfg(any(feature = "aws-lc", feature = "openssl"))]
     #[test]
     fn spki_pin_matches_leaf_key_through_full_verification() {
-        crate::ensure_default_crypto_provider();
         let (chain, _) = generate_server_auth(GeneratedServerAuthConfig::default()).unwrap();
         let leaf = chain[0].clone();
         let ca = chain[1].clone();
         let mut roots = RootCertStore::empty();
         roots.add(ca.clone()).unwrap();
-        let child = WebPkiServerVerifier::builder(Arc::new(roots))
-            .build()
+        let child = crate::default_crypto_provider()
+            .and_then(|provider| {
+                Ok(
+                    WebPkiServerVerifier::builder_with_provider(Arc::new(roots), provider)
+                        .build()?,
+                )
+            })
             .unwrap();
         let verifier = PinnedServerCertVerifier::new(
             TlsServerCertPins::new(TlsServerCertPin::spki_sha256_of(&leaf).unwrap()),

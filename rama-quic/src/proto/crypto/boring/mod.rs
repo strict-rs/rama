@@ -20,7 +20,10 @@ pub(crate) use config::{
 };
 mod packet;
 mod session;
-#[cfg(any(test, not(any(feature = "ring", feature = "aws-lc"))))]
+#[cfg(any(
+    all(test, feature = "aws-lc"),
+    not(any(feature = "aws-lc", feature = "openssl"))
+))]
 pub(crate) mod token;
 
 #[cfg(test)]

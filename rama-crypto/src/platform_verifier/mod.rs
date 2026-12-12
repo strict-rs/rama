@@ -328,7 +328,7 @@ impl std::error::Error for PlatformVerifyError {
 mod tests {
     #[cfg(all(
         any(target_vendor = "apple", windows),
-        any(feature = "boring", feature = "aws-lc", feature = "ring")
+        any(feature = "boring", feature = "aws-lc", feature = "openssl")
     ))]
     use {
         crate::cert::{
@@ -340,10 +340,7 @@ mod tests {
     use rama_net::address::Domain;
 
     use super::*;
-    #[cfg(all(
-        any(target_vendor = "apple", windows),
-        any(feature = "aws-lc", feature = "ring")
-    ))]
+    #[cfg(all(any(target_vendor = "apple", windows), feature = "aws-lc"))]
     use crate::dep::rcgen::{CertificateParams, DistinguishedName, Issuer, KeyPair, SanType};
 
     #[test]
@@ -380,7 +377,7 @@ mod tests {
     #[test]
     #[cfg(all(
         any(target_vendor = "apple", windows),
-        any(feature = "boring", feature = "aws-lc", feature = "ring")
+        any(feature = "boring", feature = "aws-lc", feature = "openssl")
     ))]
     fn address_identities_match_only_their_ip_address_names() {
         let v4 = IpAddr::from([127, 0, 0, 1]);
@@ -418,10 +415,7 @@ mod tests {
         ));
     }
 
-    #[cfg(all(
-        any(target_vendor = "apple", windows),
-        any(feature = "aws-lc", feature = "ring")
-    ))]
+    #[cfg(all(any(target_vendor = "apple", windows), feature = "aws-lc"))]
     #[test]
     fn numeric_dns_san_does_not_authenticate_an_ip_identity() {
         let ca = CertificateAuthorityData::generate(SelfSignedCaConfig::default()).unwrap();

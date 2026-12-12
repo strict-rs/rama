@@ -5,7 +5,8 @@ use std::{borrow::Cow, collections::VecDeque, error, fmt, num::NonZeroUsize, syn
 use parking_lot::Mutex;
 #[cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 use rama_core::extensions::Extension;
 use rama_core::{
@@ -57,7 +58,8 @@ struct CacheState {
     configs: Mutex<Configs>,
     #[cfg(any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     ))]
     native: Extensions,
     server_trust_cache_capacity: Option<NonZeroUsize>,
@@ -65,14 +67,16 @@ struct CacheState {
 
 #[cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 #[derive(Debug)]
 struct NativeCache<T>(T);
 
 #[cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 impl<T: fmt::Debug + Send + Sync + 'static> Extension for NativeCache<T> {}
 
@@ -154,7 +158,8 @@ impl ClientConfigCache {
                 }),
                 #[cfg(any(
                     feature = "boring",
-                    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+                    feature = "rustls-aws-lc",
+                    feature = "rustls-openssl"
                 ))]
                 native: Extensions::new(),
                 server_trust_cache_capacity: capacity,
@@ -243,7 +248,8 @@ impl ClientConfigCache {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     /// Resolve a peer-bound configuration after asynchronous trust preparation.
@@ -339,7 +345,8 @@ impl<'a> ClientConfigRequest<'a> {
 
     #[cfg(any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     ))]
     pub(super) fn native_cache<T: Default + fmt::Debug + Send + Sync + 'static>(
         &self,
@@ -392,7 +399,8 @@ impl<'a> ClientConfigRequest<'a> {
 
     #[cfg(any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     ))]
     pub(super) fn overrides(&self) -> &Extensions {
         self.overrides
@@ -587,7 +595,8 @@ mod tests {
     use rama_tls_boring::client::BoringExtensionOrder;
     #[cfg(any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     ))]
     use {rama_core::futures::stream, rama_tls::client::NativeTrustPolicy, std::task::Poll};
 
@@ -749,7 +758,8 @@ mod tests {
 
     #[cfg(any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     ))]
     #[tokio::test]
     async fn a_custom_provider_does_not_poll_common_trust_reload() {
@@ -874,7 +884,8 @@ mod tests {
 
     #[cfg(any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     ))]
     #[test]
     fn connector_clones_share_their_native_store_cache_and_capacity() {

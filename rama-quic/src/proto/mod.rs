@@ -22,7 +22,8 @@ pub(crate) mod cid_queue;
 #[cfg(test)]
 #[cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 mod tests;
 pub(crate) mod transport_parameters;
@@ -55,7 +56,8 @@ pub(crate) use crate::proto::connection::{
         feature = "boring",
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     )
 ))]
@@ -66,14 +68,15 @@ pub(crate) use crate::proto::connection::{Datagrams, StreamResourceUsage, Stream
         feature = "boring",
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     )
 ))]
 pub(crate) use crate::proto::endpoint::AcceptError;
 
 mod config;
-#[cfg(any(feature = "aws-lc", feature = "ring", feature = "boring"))]
+#[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
 pub use config::AddressTokenKey;
 pub(crate) use config::ServerCrypto;
 pub use config::{
@@ -126,7 +129,8 @@ mod token;
     test,
     any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )
 ))]
 pub(crate) use token::reset_token;
@@ -142,7 +146,8 @@ pub(crate) mod fuzzing {
     pub use super::observation::fuzzing::observe_sequence;
     #[cfg(any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     ))]
     pub use crate::proto::connection::{datagram_sequence, token_sequence};
 

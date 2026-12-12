@@ -8,8 +8,8 @@ In Rama, HTTP/3 uses the same `Request`, `Response`, body and `Service` types as
 and HTTP/2. A web service written for TCP serves HTTP/3 without changes; only the server
 and connector around it differ.
 
-HTTP/3 needs the `http-backend` and `quic` features and a TLS backend: `boring`, or
-`rustls` with `ring` or `aws-lc`. `http-full` includes `quic` and everything the default
+HTTP/3 needs the `http-backend` and `quic` features and a TLS backend: `boring`,
+`rustls-openssl` or `rustls-aws-lc`. `http-full` includes `quic` and everything the default
 client needs.
 
 ## Servers

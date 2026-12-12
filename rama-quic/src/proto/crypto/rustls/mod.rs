@@ -7,10 +7,8 @@ use rama_core::{
     conversion::RamaFrom as _,
     error::{BoxError, BoxErrorExt as _},
 };
-#[cfg(all(feature = "aws-lc", not(feature = "ring")))]
+#[cfg(feature = "aws-lc")]
 use rama_crypto::dep::aws_lc_rs::aead;
-#[cfg(feature = "ring")]
-use rama_crypto::dep::ring::aead;
 use rama_net::{address::Domain, tls::ApplicationProtocol};
 use rama_quic_proto::{
     ConnectionId, Side, TransportError, TransportErrorCode,
@@ -25,7 +23,7 @@ use rama_tls::{
     },
     keylog::{KeyLogLease, KeyLogSink},
 };
-#[cfg(all(test, feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(all(test, any(feature = "rustls-aws-lc", feature = "rustls-openssl")))]
 use rama_tls_rustls::dep::rustls::{
     client::danger::ServerCertVerifier,
     pki_types::{CertificateDer, PrivateKeyDer},
@@ -349,27 +347,18 @@ impl crypto::Session for TlsSession {
         let Some(tag_start) = payload.len().checked_sub(16) else {
             return false;
         };
-
-        let mut pseudo_packet =
-            Vec::with_capacity(header.len() + payload.len() + orig_dst_cid.len() + 1);
-        pseudo_packet.push(orig_dst_cid.len() as u8);
-        pseudo_packet.extend_from_slice(orig_dst_cid);
-        pseudo_packet.extend_from_slice(header);
-        let tag_start = tag_start + pseudo_packet.len();
-        pseudo_packet.extend_from_slice(payload);
-
         let wire = retry_wire(self.version);
-        let nonce = aead::Nonce::assume_unique_for_key(wire.retry_nonce);
-        #[expect(
-            clippy::unwrap_used,
-            reason = "the Retry integrity keys are 16-byte constants"
-        )]
-        let key = aead::LessSafeKey::new(
-            aead::UnboundKey::new(&aead::AES_128_GCM, &wire.retry_key).unwrap(),
-        );
-
-        let (aad, tag) = pseudo_packet.split_at_mut(tag_start);
-        key.open_in_place(nonce, aead::Aad::from(aad), tag).is_ok()
+        let (payload, tag) = payload.split_at(tag_start);
+        let Ok(expected) = retry_integrity_tag(wire, orig_dst_cid, header, payload) else {
+            return false;
+        };
+        #[cfg(feature = "aws-lc")]
+        {
+            rama_crypto::dep::aws_lc_rs::constant_time::verify_slices_are_equal(&expected, tag)
+                .is_ok()
+        }
+        #[cfg(not(feature = "aws-lc"))]
+        rama_crypto::dep::openssl::memcmp::eq(&expected, tag)
     }
 
     fn export_keying_material(
@@ -507,14 +496,14 @@ impl QuicClientConfig {
 }
 
 impl QuicClientConfig {
-    #[cfg(all(test, feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+    #[cfg(all(test, any(feature = "rustls-aws-lc", feature = "rustls-openssl")))]
     /// Initialize a sane QUIC-compatible TLS client configuration
     ///
     /// QUIC requires that TLS 1.3 be enabled. Advanced users can use any [`rama_tls_rustls::dep::rustls::ClientConfig`] that
     /// satisfies this requirement.
     #[expect(
         clippy::expect_used,
-        reason = "`inner` is built on `configured_provider()`, whose ring and aws-lc defaults include TLS13_AES_128_GCM_SHA256"
+        reason = "`inner` is built on `configured_provider()`, whose default providers include TLS13_AES_128_GCM_SHA256"
     )]
     pub(crate) fn new(verifier: Arc<dyn ServerCertVerifier>) -> Self {
         let inner = Self::inner(verifier);
@@ -522,7 +511,7 @@ impl QuicClientConfig {
             alpn_policy: AlpnPolicy::OutOfBandAgreement,
             store_peer_chain: false,
             client_sessions: config::ClientSessionPolicy::Reuse,
-            // We're confident that the *ring* default provider contains TLS13_AES_128_GCM_SHA256
+            // The configured providers contain TLS13_AES_128_GCM_SHA256.
             initial: initial_suite_from_provider(inner.crypto_provider())
                 .expect("no initial cipher suite found"),
             inner: Arc::new(inner),
@@ -552,7 +541,7 @@ impl QuicClientConfig {
         }
     }
 
-    #[cfg(all(test, feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+    #[cfg(all(test, any(feature = "rustls-aws-lc", feature = "rustls-openssl")))]
     pub(crate) fn inner(verifier: Arc<dyn ServerCertVerifier>) -> rustls::ClientConfig {
         #[expect(
             clippy::unwrap_used,
@@ -784,10 +773,10 @@ impl QuicServerConfig {
 }
 
 impl QuicServerConfig {
-    #[cfg(all(test, feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+    #[cfg(all(test, any(feature = "rustls-aws-lc", feature = "rustls-openssl")))]
     #[expect(
         clippy::expect_used,
-        reason = "`inner` is built on `configured_provider()`, whose ring and aws-lc defaults include TLS13_AES_128_GCM_SHA256"
+        reason = "`inner` is built on `configured_provider()`, whose default providers include TLS13_AES_128_GCM_SHA256"
     )]
     pub(crate) fn new(
         cert_chain: Vec<CertificateDer<'static>>,
@@ -798,7 +787,7 @@ impl QuicServerConfig {
             early_data_context: Some(crypto::config::application_context(b"rama-quic-test")),
             alpn_policy: AlpnPolicy::OutOfBandAgreement,
             store_peer_chain: false,
-            // We're confident that the *ring* default provider contains TLS13_AES_128_GCM_SHA256
+            // The configured providers contain TLS13_AES_128_GCM_SHA256.
             initial: initial_suite_from_provider(inner.crypto_provider())
                 .expect("no initial cipher suite found"),
             scoped: Mutex::default(),
@@ -807,7 +796,7 @@ impl QuicServerConfig {
         })
     }
 
-    #[cfg(all(test, feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+    #[cfg(all(test, any(feature = "rustls-aws-lc", feature = "rustls-openssl")))]
     /// Initialize a QUIC-compatible TLS client configuration with a separate initial cipher suite
     ///
     /// This is useful if you want to avoid the initial cipher suite for traffic encryption.
@@ -829,7 +818,7 @@ impl QuicServerConfig {
         }
     }
 
-    #[cfg(all(test, feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+    #[cfg(all(test, any(feature = "rustls-aws-lc", feature = "rustls-openssl")))]
     /// Initialize a sane QUIC-compatible TLS server configuration
     ///
     /// QUIC requires that TLS 1.3 be enabled, and that the maximum early data size is either 0 or
@@ -845,7 +834,7 @@ impl QuicServerConfig {
         )]
         let mut inner = rustls::ServerConfig::builder_with_provider(configured_provider())
             .with_protocol_versions(&[&rustls::version::TLS13])
-            .unwrap() // The *ring* default provider supports TLS 1.3
+            .unwrap() // The configured providers support TLS 1.3
             .with_no_client_auth()
             .with_single_cert(cert_chain, key)?;
 
@@ -1095,23 +1084,44 @@ fn retry_tag(
     let wire = interpret_version(version)
         .map(retry_wire)
         .map_err(|_error| CryptoError::new())?;
+    retry_integrity_tag(wire, orig_dst_cid, packet, &[])
+}
 
-    let mut pseudo_packet = Vec::with_capacity(packet.len() + orig_dst_cid.len() + 1);
-    pseudo_packet.push(orig_dst_cid.len() as u8);
-    pseudo_packet.extend_from_slice(orig_dst_cid);
-    pseudo_packet.extend_from_slice(packet);
-
-    let nonce = aead::Nonce::assume_unique_for_key(wire.retry_nonce);
-    let key = aead::LessSafeKey::new(
-        aead::UnboundKey::new(&aead::AES_128_GCM, &wire.retry_key)
-            .map_err(|_error| CryptoError::new())?,
+/// Seal the Retry pseudo-packet with the version's public integrity key.
+fn retry_integrity_tag(
+    wire: &rama_quic_proto::version::Wire,
+    orig_dst_cid: &ConnectionId,
+    header: &[u8],
+    payload: &[u8],
+) -> Result<[u8; 16], CryptoError> {
+    let cid_len = u8::try_from(orig_dst_cid.len()).map_err(|_error| CryptoError::new())?;
+    let mut pseudo_packet = Vec::with_capacity(
+        1usize
+            .saturating_add(orig_dst_cid.len())
+            .saturating_add(header.len())
+            .saturating_add(payload.len()),
     );
-    let tag = key
-        .seal_in_place_separate_tag(nonce, aead::Aad::from(pseudo_packet), &mut [])
-        .map_err(|_error| CryptoError::new())?;
-    let mut result = [0; 16];
-    result.copy_from_slice(tag.as_ref());
-    Ok(result)
+    pseudo_packet.push(cid_len);
+    pseudo_packet.extend_from_slice(orig_dst_cid);
+    pseudo_packet.extend_from_slice(header);
+    pseudo_packet.extend_from_slice(payload);
+
+    #[cfg(feature = "aws-lc")]
+    {
+        let nonce = aead::Nonce::assume_unique_for_key(wire.retry_nonce);
+        let key = aead::LessSafeKey::new(
+            aead::UnboundKey::new(&aead::AES_128_GCM, &wire.retry_key)
+                .map_err(|_error| CryptoError::new())?,
+        );
+        let tag = key
+            .seal_in_place_separate_tag(nonce, aead::Aad::from(pseudo_packet), &mut [])
+            .map_err(|_error| CryptoError::new())?;
+        let mut result = [0; 16];
+        result.copy_from_slice(tag.as_ref());
+        Ok(result)
+    }
+    #[cfg(not(feature = "aws-lc"))]
+    super::openssl::retry_tag(&wire.retry_key, &wire.retry_nonce, &pseudo_packet)
 }
 
 pub(crate) fn initial_suite_from_provider(
@@ -1130,15 +1140,25 @@ pub(crate) fn initial_suite_from_provider(
 }
 
 pub(crate) fn configured_provider() -> Arc<rustls::crypto::CryptoProvider> {
-    #[cfg(all(feature = "aws-lc", not(feature = "ring")))]
+    #[cfg(feature = "rustls-aws-lc")]
     let provider = rustls::crypto::aws_lc_rs::default_provider();
-    #[cfg(feature = "ring")]
-    #[expect(
-        deprecated,
-        reason = "the ring backend has no post-quantum key exchange"
-    )]
-    let provider = rustls::crypto::ring::default_provider();
+    #[cfg(not(feature = "rustls-aws-lc"))]
+    let provider = rama_tls_rustls::dep::rustls_openssl::default_provider();
     Arc::new(provider)
+}
+
+pub(crate) fn checked_provider() -> Result<Arc<rustls::crypto::CryptoProvider>, BoxError> {
+    let provider = configured_provider();
+    if !provider
+        .kx_groups
+        .iter()
+        .any(|group| group.name() == rustls::NamedGroup::X25519MLKEM768)
+    {
+        return Err(BoxError::from_static_str(
+            "Rustls QUIC provider requires X25519MLKEM768 (OpenSSL 3.5 or newer when using OpenSSL)",
+        ));
+    }
+    Ok(provider)
 }
 
 fn to_vec(params: &TransportParameters) -> Vec<u8> {

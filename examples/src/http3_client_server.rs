@@ -1,11 +1,11 @@
 //! HTTP/3 with the ordinary Rama request, response, body and service interfaces.
 //!
-//! Run with `--features http-full,rustls,ring` (or `http-full,boring`).
+//! Run with `--features http-full,rustls-openssl` (or `http-full,boring`).
 //! Supply a PEM certificate/key for the server and its trusted CA for the client:
 //!
 //! ```sh
-//! cargo run -p rama-examples --bin http3_client_server --features http-full,rustls,ring -- server --cert cert.pem --key key.pem
-//! cargo run -p rama-examples --bin http3_client_server --features http-full,rustls,ring -- client --ca cert.pem --url https://localhost:4433/ --body hello
+//! cargo run -p rama-examples --bin http3_client_server --features http-full,rustls-openssl -- server --cert cert.pem --key key.pem
+//! cargo run -p rama-examples --bin http3_client_server --features http-full,rustls-openssl -- client --ca cert.pem --url https://localhost:4433/ --body hello
 //! ```
 //! The server echoes a streamed POST body, including trailers. GET returns a greeting.
 //! The client repeats requests through the normal multiplex connection pool.

@@ -1,18 +1,22 @@
 #!/usr/bin/env python3
-"""Reject native TLS/crypto dependency leaks in Boring and external-provider consumers."""
+"""Reject dependency leaks between crypto provider profiles."""
 from pathlib import Path
 import subprocess
 import re
 
 ROOT = Path(__file__).resolve().parent.parent
-FORBIDDEN = {"ring", "aws-lc-rs", "aws-lc-sys", "aws-lc-fips-sys", "rustls", "rama-tls-rustls"}
+AWS_LC = {"aws-lc-rs", "aws-lc-sys", "aws-lc-fips-sys"}
+BORING = {"boring", "boring-sys", "rama-boring", "rama-boring-sys", "rama-tls-boring"}
+OPENSSL = {"openssl", "openssl-sys", "openssl-src", "rustls-openssl"}
+FORBIDDEN = AWS_LC | OPENSSL | {"ring", "rustls", "rama-tls-rustls"}
 
 
-def check(arguments, subtree=None, features="boring", forbidden=FORBIDDEN, label="Boring"):
+def check(arguments, subtree=None, features="boring", forbidden=FORBIDDEN, label="Boring",
+          edges="normal,build,dev", required=()):
     feature_args = ["--features", features] if features else []
     result = subprocess.check_output(
         ["cargo", "tree", *arguments, "--no-default-features", *feature_args,
-         "--edges", "normal,build,dev", "--prefix", "depth", "--format", "{p}", "--locked", "--no-dedupe"],
+         "--edges", edges, "--prefix", "depth", "--format", "{p}", "--locked", "--no-dedupe"],
         cwd=ROOT, text=True,
     )
     packages = set()
@@ -33,6 +37,9 @@ def check(arguments, subtree=None, features="boring", forbidden=FORBIDDEN, label
     unexpected = sorted(packages & forbidden)
     if unexpected:
         raise RuntimeError(f"{arguments}: {label} build includes {unexpected}")
+    missing = sorted(set(required) - packages)
+    if missing:
+        raise RuntimeError(f"{arguments}: {label} build is missing {missing}")
     print(f"{label} isolation verified: {' '.join(arguments)}")
 
 
@@ -40,7 +47,7 @@ def check_external_provider():
     check(
         ["--manifest-path", "rama-quic/e2e/gnutls-interop/Cargo.toml"],
         features=None,
-        forbidden=FORBIDDEN | {"boring", "boring-sys", "rama-boring", "rama-boring-sys", "rama-tls-boring"},
+        forbidden=FORBIDDEN | BORING,
         label="External GnuTLS provider",
     )
 
@@ -54,11 +61,20 @@ if __name__ == "__main__":
     check_external_provider()
     if options.external_only:
         raise SystemExit(0)
+    check(["--package", "rama"], features="quic,rustls-openssl",
+          forbidden=AWS_LC | BORING | {"ring", "rcgen"}, label="OpenSSL consumer",
+          edges="normal,build", required={"openssl", "rustls-openssl"})
+    check(["--package", "rama"], features="quic,rustls-aws-lc",
+          forbidden=OPENSSL | BORING | {"ring"}, label="AWS-LC consumer",
+          edges="normal,build", required={"aws-lc-rs"})
+    check(["--package", "rama-crypto"], features=None,
+          forbidden=FORBIDDEN | BORING, label="RustCrypto primitives", edges="normal,build",
+          required={"hmac", "sha2"})
     for package in ("rama-crypto", "rama-quic"):
         check(["--package", package])
     for package in ("rama", "rama-examples"):
         check(["--package", package], features="quic,boring")
     for project in ("interop-common", "interop-runner", "aioquic-interop", "quiche-interop", "http-interop"):
         check(["--manifest-path", f"rama-quic/e2e/{project}/Cargo.toml"])
-    # Quinn's independent peer intentionally uses Rustls+ring. Inspect only Rama's subtree.
+    # Quinn's independent peer intentionally uses Rustls with AWS-LC. Inspect only Rama's subtree.
     check(["--manifest-path", "rama-quic/e2e/quinn-interop/Cargo.toml"], subtree="rama")

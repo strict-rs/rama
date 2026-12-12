@@ -48,7 +48,8 @@ mod unbuffered_stream;
     feature = "http-full",
     any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "ring", feature = "aws-lc"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )
 ))]
 mod http_service;

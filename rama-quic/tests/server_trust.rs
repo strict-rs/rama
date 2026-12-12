@@ -1,6 +1,7 @@
 #![cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 #![expect(
     clippy::unwrap_used,
@@ -20,7 +21,7 @@ use rama_crypto::cert::CertificateAuthorityData;
 use rama_net::{address::Domain, tls::ApplicationProtocol};
 #[cfg(feature = "boring")]
 use rama_quic::tls::BoringTlsProvider;
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 use rama_quic::tls::RustlsTlsProvider;
 use rama_quic::{
     ClientConfig, Connection, Endpoint, ServerConfig,
@@ -35,7 +36,7 @@ use rama_tls::{
         CertificateIdentity, LeafCertRequest, SelfSignedCaConfig, ServerAuthData, TlsServerConfig,
     },
 };
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(feature = "rustls-aws-lc")]
 use rama_tls_rustls::dep::rustls;
 use tokio::time::timeout;
 
@@ -193,17 +194,13 @@ async fn boring_enforces_platform_trust_and_chain_policies() {
     assert_trust_matrix(&BoringTlsProvider::new(), &BoringTlsProvider::new()).await;
 }
 
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 #[tokio::test]
 async fn rustls_enforces_platform_trust_and_chain_policies() {
-    #[cfg(feature = "aws-lc")]
+    #[cfg(feature = "rustls-aws-lc")]
     let crypto = std::sync::Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-    #[cfg(not(feature = "aws-lc"))]
-    #[expect(
-        deprecated,
-        reason = "the ring backend has no post-quantum key exchange"
-    )]
-    let crypto = std::sync::Arc::new(rustls::crypto::ring::default_provider());
+    #[cfg(not(feature = "rustls-aws-lc"))]
+    let crypto = std::sync::Arc::new(rama_tls_rustls::dep::rustls_openssl::default_provider());
     let provider = RustlsTlsProvider::new(crypto);
     assert_trust_matrix(&provider, &provider).await;
 }

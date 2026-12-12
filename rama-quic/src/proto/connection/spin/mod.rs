@@ -12,7 +12,8 @@ use super::Connection;
 #[cfg(test)]
 #[cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "ring", feature = "aws-lc"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 mod tests;
 
@@ -84,7 +85,8 @@ impl Connection {
             test,
             any(
                 feature = "boring",
-                all(feature = "rustls", any(feature = "ring", feature = "aws-lc"))
+                feature = "rustls-aws-lc",
+                feature = "rustls-openssl"
             )
         )
     ))]

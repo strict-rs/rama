@@ -972,7 +972,8 @@ impl super::Connection {
 
 #[cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 mod ack_history {
     use crate::proto::{

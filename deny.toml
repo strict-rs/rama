@@ -4,6 +4,7 @@ unused-ignored-advisory = "deny"
 
 [licenses]
 confidence-threshold = 0.93
+private = { ignore = true }
 allow = [
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",

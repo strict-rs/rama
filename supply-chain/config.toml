@@ -251,10 +251,6 @@ criteria = "safe-to-deploy"
 version = "0.2.154"
 criteria = "safe-to-deploy"
 
-[[exemptions.libfuzzer-sys]]
-version = "0.4.7"
-criteria = "safe-to-deploy"
-
 [[exemptions.lock_api]]
 version = "0.4.12"
 criteria = "safe-to-deploy"

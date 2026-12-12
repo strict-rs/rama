@@ -16,7 +16,7 @@
 //! # Run the example
 //!
 //! ```sh
-//! cargo run -p rama-examples --bin tls_rustls_termination --features=haproxy,http-full,rustls,aws-lc
+//! cargo run -p rama-examples --bin tls_rustls_termination --features=haproxy,http-full,rustls-aws-lc
 //! ```
 //!
 //! # Expected output

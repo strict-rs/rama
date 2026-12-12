@@ -17,7 +17,7 @@ stacks share is the wire.
 ## Running
 
 ```
-cargo test --locked --features rustls-ring
+cargo test --locked --features rustls-openssl
 ```
 
 Use `--features boring` to run Rama with its own prefixed BoringSSL library alongside

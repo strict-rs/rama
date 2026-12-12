@@ -1,7 +1,7 @@
 # GnuTLS QUIC interoperability
 
 Tests Rama's public custom-provider API with **GnuTLS** against **aioquic 1.7.1**
-over UDP in both roles. Rama enables only `quic`; no Rustls, ring, AWS-LC, or
+over UDP in both roles. Rama enables only `quic`; no Rustls, OpenSSL, AWS-LC, or
 Boring backend is enabled. GnuTLS handles TLS and packet cryptography.
 
 The fixture uses QUIC v1, TLS 1.3, AES128-GCM/SHA256, and X25519. It covers streams,

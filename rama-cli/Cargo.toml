@@ -82,7 +82,7 @@ windows-sys = { workspace = true, features = [
 
 [dev-dependencies]
 flate2 = { workspace = true }
-rama = { workspace = true, features = ["test-utils"] , default-features = true }
+rama = { workspace = true, features = ["test-utils"], default-features = true }
 rand = { workspace = true }
 tokio = { workspace = true, features = ["test-util"] }
 

@@ -3,8 +3,8 @@
     "rama-boring": {
       "rama_backend": "boring"
     },
-    "rama-rustls-ring": {
-      "rama_backend": "rustls-ring"
+    "rama-rustls-openssl": {
+      "rama_backend": "rustls-openssl"
     },
     "rama-rustls-aws-lc": {
       "rama_backend": "rustls-aws-lc"

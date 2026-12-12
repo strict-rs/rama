@@ -91,8 +91,8 @@ This transport-first model is also part of why Rama's [gRPC support](./http/grpc
     <https://ramaproxy.org/docs/rama/quic/struct.EndpointBuilder.html>, so the endpoint
     shuts down with that scope, see [Graceful scopes](./intro/graceful.md)
 
-QUIC needs the `quic` feature and a TLS provider. Built-in providers use either `boring`,
-or `rustls` together with `ring` or `aws-lc`. Inject [`BoringTlsProvider`] or
+QUIC needs the `quic` feature and a TLS provider. The built-in providers come with `boring`,
+`rustls-openssl` or `rustls-aws-lc`. Inject [`BoringTlsProvider`] or
 [`RustlsTlsProvider`] through the QUIC configuration factory; automatic
 selection prefers Rustls when both are available. Custom implementations use
 the same
@@ -100,7 +100,7 @@ the same
 without enabling a built-in TLS provider. The lower-level TLS session
 interfaces remain available too.
 QUIC is built on [rama-udp][rama-udp], so its socket options and packet features apply.
-Boring builds do not require Rustls, ring, or AWS-LC.
+Boring builds do not require Rustls, OpenSSL, or AWS-LC.
 
 You can also bring your own TLS. The traits in [`rama::quic::tls::provider`]
 describe what QUIC needs from a TLS 1.3 implementation and its packet
@@ -136,7 +136,7 @@ and connect them to the rest of the stack.
   - [/examples/src/quic_client_server.rs](https://github.com/plabayo/rama/blob/main/examples/src/quic_client_server.rs):
     an authenticated client and server on one shared graceful runtime, exchanging a
     bidirectional request and a unidirectional upload. Run it with
-    `--features=quic,rustls,ring`
+    `--features=quic,rustls-openssl`
   - [/examples/src/quic_terminating_relay.rs](https://github.com/plabayo/rama/blob/main/examples/src/quic_terminating_relay.rs):
     a terminating relay: it presents its own identity to the client and authenticates the
     origin itself, over two independent handshakes, and relays client-initiated bidirectional

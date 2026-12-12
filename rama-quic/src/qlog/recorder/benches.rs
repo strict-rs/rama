@@ -1,7 +1,7 @@
 //! Reproducible release microbenchmarks for private recorder admission and worker output.
 //!
 //! Run from the workspace root:
-//! `cargo test -p rama-quic --lib --release --no-default-features --features rustls,ring \
+//! `cargo test -p rama-quic --lib --release --no-default-features --features rustls-openssl \
 //! qlog::recorder::benches::qlog_performance -- --ignored --exact --nocapture --test-threads=1`
 //!
 //! These are measurements, not timing assertions. Each case has one warmup and five measured

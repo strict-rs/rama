@@ -10,9 +10,9 @@ publish = false
 
 [features]
 boring = ["rama/boring"]
-peer-rustls = ["dep:rustls", "rustls/ring"]
-rustls-ring = ["rama/rustls", "rama/ring", "dep:rustls"]
-rustls-aws-lc = ["rama/rustls", "rama/aws-lc", "dep:rustls"]
+peer-rustls = ["dep:rustls", "rustls/aws_lc_rs"]
+rustls-openssl = ["rama/rustls-openssl", "dep:rustls"]
+rustls-aws-lc = ["rama/rustls-aws-lc", "dep:rustls"]
 
 [dependencies]
 rama = { path = "../../..", default-features = false, features = ["std", "quic"] }

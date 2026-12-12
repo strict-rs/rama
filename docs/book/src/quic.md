@@ -44,7 +44,7 @@ through [`ClientConfig::try_from_rama_tls`] and `ServerConfig::try_from_rama_tls
 Pick one backend:
 
 - `quic,boring` for BoringSSL;
-- `quic,rustls,ring` or `quic,rustls,aws-lc` for Rustls with a crypto provider.
+- `quic,rustls-openssl` or `quic,rustls-aws-lc` for Rustls with a crypto provider.
 
 A custom TLS implementation can be plugged in through
 [`rama::quic::tls::provider`].

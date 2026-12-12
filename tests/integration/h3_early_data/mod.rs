@@ -40,12 +40,15 @@ use tokio::{
 
 #[cfg(feature = "boring")]
 use rama_quic::tls::BoringTlsProvider;
-#[cfg(all(feature = "rustls", any(feature = "ring", feature = "aws-lc")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 use rama_quic::tls::RustlsTlsProvider;
-#[cfg(all(feature = "rustls", feature = "aws-lc"))]
+#[cfg(all(
+    feature = "aws-lc",
+    any(feature = "rustls-aws-lc", feature = "rustls-openssl")
+))]
 use rama_tls_rustls::dep::rustls::crypto::aws_lc_rs as rustls_crypto;
-#[cfg(all(feature = "rustls", feature = "ring", not(feature = "aws-lc")))]
-use rama_tls_rustls::dep::rustls::crypto::ring as rustls_crypto;
+#[cfg(all(feature = "rustls-openssl", not(feature = "aws-lc")))]
+use rama_tls_rustls::dep::rustls_openssl as rustls_crypto;
 
 use self::gate::{Gate, GatedSocket};
 
@@ -53,15 +56,8 @@ const LIMIT: Duration = Duration::from_secs(20);
 // Long enough for buffered bytes to reach the server application; the gate makes it exact.
 const PROBE: Duration = Duration::from_millis(200);
 
-#[cfg(all(feature = "rustls", any(feature = "ring", feature = "aws-lc")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 fn rustls_provider() -> RustlsTlsProvider {
-    #[cfg_attr(
-        not(feature = "aws-lc"),
-        expect(
-            deprecated,
-            reason = "the ring backend has no post-quantum key exchange"
-        )
-    )]
     let crypto = rustls_crypto::default_provider();
     RustlsTlsProvider::new(Arc::new(crypto))
 }
@@ -70,7 +66,7 @@ fn rustls_provider() -> RustlsTlsProvider {
 enum Provider {
     #[cfg(feature = "boring")]
     Boring,
-    #[cfg(all(feature = "rustls", any(feature = "ring", feature = "aws-lc")))]
+    #[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
     Rustls,
 }
 
@@ -79,7 +75,7 @@ impl Provider {
         vec![
             #[cfg(feature = "boring")]
             Self::Boring,
-            #[cfg(all(feature = "rustls", any(feature = "ring", feature = "aws-lc")))]
+            #[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
             Self::Rustls,
         ]
     }
@@ -103,7 +99,7 @@ impl Provider {
                     .server_config(server, options)
                     .unwrap(),
             ),
-            #[cfg(all(feature = "rustls", any(feature = "ring", feature = "aws-lc")))]
+            #[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
             Self::Rustls => {
                 let provider = rustls_provider();
                 (

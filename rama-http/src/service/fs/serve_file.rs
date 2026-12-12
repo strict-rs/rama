@@ -224,7 +224,7 @@ mod tests {
         let body = res.into_body().collect().await.unwrap().to_bytes();
         let body = String::from_utf8(body.to_vec()).unwrap();
 
-        assert!(body.starts_with("[![rama banner]"));
+        assert_eq!(body, std::fs::read_to_string("../README.md").unwrap());
     }
 
     #[tokio::test]
@@ -238,7 +238,7 @@ mod tests {
         let body = res.into_body().collect().await.unwrap().to_bytes();
         let body = String::from_utf8(body.to_vec()).unwrap();
 
-        assert!(body.starts_with("[![rama banner]"));
+        assert_eq!(body, std::fs::read_to_string("../README.md").unwrap());
     }
 
     #[tokio::test]
@@ -487,7 +487,7 @@ mod tests {
         let body = res.into_body().collect().await.unwrap().to_bytes();
         let body = String::from_utf8(body.to_vec()).unwrap();
 
-        assert!(body.starts_with("[![rama banner]"));
+        assert_eq!(body, std::fs::read_to_string("../README.md").unwrap());
     }
 
     #[tokio::test]

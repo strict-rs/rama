@@ -60,12 +60,12 @@ class AdapterTests(unittest.TestCase):
             self.assertLess(2 * role_timeout(group, 2) + 20 * 60, 130 * 60)
 
     def test_crypto_limits_only_apply_to_client(self):
-        for backend in ("boring", "rustls-ring", "rustls-aws-lc"):
+        for backend in ("boring", "rustls-openssl", "rustls-aws-lc"):
             policy = unsupported_policy("server", backend, ["ngtcp2"])
             self.assertNotIn(("ngtcp2", "chacha20"), policy)
             self.assertNotIn(("ngtcp2", "v2"), policy)
         self.assertNotIn(("ngtcp2", "chacha20"), unsupported_policy("client", "boring", ["ngtcp2"]))
-        for backend in ("rustls-ring", "rustls-aws-lc"):
+        for backend in ("rustls-openssl", "rustls-aws-lc"):
             policy = unsupported_policy("client", backend, ["ngtcp2"])
             self.assertEqual(policy[("ngtcp2", "chacha20")], {"client"})
 

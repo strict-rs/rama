@@ -56,10 +56,10 @@ Cold, on a new checkout:
 
 ```
 uv sync --frozen
-cargo test --locked --features rustls-ring
+cargo test --locked --features rustls-openssl
 ```
 
-Select `boring`, `rustls-ring`, or `rustls-aws-lc` for Rama. The aioquic peer always
+Select `boring`, `rustls-openssl`, or `rustls-aws-lc` for Rama. The aioquic peer always
 uses its own Python TLS implementation. Boring runs the same scenarios, including
 both-role resumption and certificate failures. Early stream delivery may precede
 the handshake event; tests require both events without imposing their order.
@@ -67,7 +67,7 @@ the handshake event; tests require both events without imposing their order.
 Warm, once `.venv` exists:
 
 ```
-cargo test --locked --features rustls-ring
+cargo test --locked --features rustls-openssl
 ```
 
 The test harness runs `uv sync --frozen` itself, once per test binary and under a five-minute

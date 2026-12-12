@@ -13,11 +13,11 @@ from run_interop import verify_image_backend
 
 class BackendSelectionTests(unittest.TestCase):
     def test_matching_image_backend(self):
-        for backend in ("boring", "rustls-ring", "rustls-aws-lc"):
+        for backend in ("boring", "rustls-openssl", "rustls-aws-lc"):
             verify_image_backend({"Config": {"Labels": {"org.ramaproxy.quic.tls-backend": backend}}}, backend)
 
     def test_wrong_or_unlabelled_images_are_rejected(self):
-        for config in ({}, {"Labels": None}, {"Labels": {"org.ramaproxy.quic.tls-backend": "rustls-ring"}}):
+        for config in ({}, {"Labels": None}, {"Labels": {"org.ramaproxy.quic.tls-backend": "rustls-openssl"}}):
             with self.subTest(config=config), self.assertRaisesRegex(RuntimeError, "does not match requested"):
                 verify_image_backend({"Config": config}, "boring")
 

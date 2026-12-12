@@ -6,7 +6,7 @@
 //! # Run the example
 //!
 //! ```sh
-//! cargo run -p rama-examples --bin https_connect_proxy --features=http-full,rustls,aws-lc
+//! cargo run -p rama-examples --bin https_connect_proxy --features=http-full,rustls-aws-lc
 //! ```
 //!
 //! # Expected output

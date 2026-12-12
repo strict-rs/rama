@@ -217,7 +217,7 @@ async fn proxy_route_its_endpoints_do_not_establish_is_refused() {
 }
 
 // Out-of-band agreement over QUIC needs a backend that supports it.
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 mod out_of_band {
     use std::future::pending;
 

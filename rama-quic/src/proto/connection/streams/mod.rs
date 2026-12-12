@@ -34,7 +34,8 @@ pub use state::StreamsState;
     test,
     any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     )
 ))]
 #[derive(Debug, Clone, Copy)]
@@ -123,7 +124,8 @@ impl<'a> Streams<'a> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     pub(crate) fn resource_usage(&self) -> StreamResourceUsage {
@@ -139,7 +141,8 @@ impl<'a> Streams<'a> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     /// The number of streams that may have unacknowledged data.

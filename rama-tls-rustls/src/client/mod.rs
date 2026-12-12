@@ -41,5 +41,5 @@ use crate::dep::tokio_rustls::client::TlsStream as RustlsTlsStream;
 pub use config::RustlsTlsClientConfigProvider;
 
 #[cfg(test)]
-#[cfg(any(feature = "aws-lc", feature = "ring"))]
+#[cfg(any(feature = "aws-lc", feature = "openssl"))]
 mod cache_tests;

@@ -342,7 +342,8 @@ async fn a_connection_records_its_times_and_totals() {
 
 #[cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 mod endpoints {
     use std::net::{Ipv4Addr, SocketAddr};

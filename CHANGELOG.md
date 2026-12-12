@@ -165,9 +165,9 @@ training, or custom integrations, see [ramaproxy.com](https://ramaproxy.com).
 ### Getting Started with QUIC, HTTP/3 and MASQUE
 
 * **Cargo features**: enable `quic` on the `rama` crate together with a QUIC
-  capable TLS backend: `boring`, or `rustls` with `ring` or `aws-lc`. The
+  capable TLS backend: `boring`, `rustls-ring` or `rustls-aws-lc`. The
   `http-full` feature now includes `quic` and `masque`, so `http-full` plus
-  `boring` (or `rustls` and `ring`) is enough for HTTP/3 and MASQUE. The engine
+  `boring` (or `rustls-ring`) is enough for HTTP/3 and MASQUE. The engine
   lives at `rama::quic` (wire types at `rama::quic::proto`), the HTTP/3 engine
   at `rama::http::core::h3` and MASQUE at `rama::proxy::masque`.
 * **Client**: with those features, `EasyHttpWebClient::default()` discovers
@@ -306,7 +306,7 @@ items below are the main migration points, ordered roughly by how many users
 they affect. They are not an exhaustive symbol-by-symbol inventory; users with
 a broad public-API footprint should also inspect the `rama-0.4.0..rama-0.5.0`
 diff once the release tag is published. The minimum supported Rust version
-is now 1.97 (was 1.96) and the edition stays at 2024.
+is now 1.100.1 (was 1.96) and the edition stays at 2024.
 
 * **Graceful scopes replace `Executor`**: `rama::rt::Executor` and the
   `tokio-graceful` re-exports in `rama::graceful` (`Shutdown`, `ShutdownGuard`)
@@ -361,8 +361,8 @@ is now 1.97 (was 1.96) and the edition stays at 2024.
   look up DNS HTTPS records, and may use an alternative service for HTTPS
   requests; opt out with `.without_alt_svc()` and `.without_https_discovery()`.
   `DefaultHttpWebClient` also configures HTTP/3 when `quic` and a QUIC-capable
-  TLS backend are enabled (now the case for `http-full` plus `boring`, or
-  `rustls` with `ring` or `aws-lc`), resumes TLS sessions, and with BoringSSL
+  TLS backend are enabled (now the case for `http-full` plus `boring`,
+  `rustls-ring` or `rustls-aws-lc`), resumes TLS sessions, and with BoringSSL
   offers ECH when a record carries a configuration. Custom builders install
   HTTP/3 with `with_http3_support` or `with_http3_connector`. The
   `DefaultHttpWebClient` type alias changed accordingly (#1198, #1234, #1350).
@@ -1479,7 +1479,7 @@ as a compiled, compressed binary, so loading it only decodes.
 * Fixed OpenTelemetry HTTP metrics leaking the active-request gauge on cancelled
   requests (#1194, by Brecht Stamper).
 * Updated wasmtime for RUSTSEC-2026-0325..0327 and RUSTSEC-2026-0633..0648
-  (wasmtime 51, hence MSRV 1.97), and rustls-webpki and
+  (wasmtime 51, which needs Rust 1.97), and rustls-webpki and
   webpki-roots for RUSTSEC-2026-0381, among other advisory updates; cargo-deny
   advisories now run daily.
 

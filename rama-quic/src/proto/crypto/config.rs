@@ -1,7 +1,8 @@
 use rama_crypto::digest::sha256_slices;
 #[cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 use rama_quic_proto::transport_parameters::TransportParameters;
 use std::fmt;
@@ -62,7 +63,8 @@ impl TlsOptions {
 
     #[cfg(any(
         feature = "boring",
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
     ))]
     pub(crate) fn validate_server(&self) -> Result<(), TlsConfigError> {
         if self.early_data && self.early_data_context.is_none() {
@@ -208,7 +210,8 @@ pub(crate) fn application_context(context: &[u8]) -> [u8; 32] {
 /// Bind tickets to stable transport parameters and the application's configuration.
 #[cfg(any(
     feature = "boring",
-    all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+    feature = "rustls-aws-lc",
+    feature = "rustls-openssl"
 ))]
 pub(crate) fn server_early_context(
     params: &TransportParameters,

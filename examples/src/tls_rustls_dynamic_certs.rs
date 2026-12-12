@@ -3,7 +3,7 @@
 //! # Run the example
 //!
 //! ```sh
-//! cargo run -p rama-examples --bin tls_rustls_dynamic_certs --features=rustls,aws-lc,http-full
+//! cargo run -p rama-examples --bin tls_rustls_dynamic_certs --features=rustls-aws-lc,http-full
 //! ```
 //!
 //! Test if the correct certificates are returned by making curl resolve example and second.example to

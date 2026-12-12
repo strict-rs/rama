@@ -5,9 +5,10 @@
 //!
 //! - `boring`: generate using BoringSSL (via `rama-boring`), for stacks that
 //!   already link boringssl and do not want a second crypto provider.
-//! - `aws-lc` / `ring`: generate using `rcgen`.
+//! - `aws-lc`: generate using `rcgen`.
+//! - `openssl`: generate using the native OpenSSL X.509 API.
 //!
-//! When several providers are enabled, `boring` is preferred. With none
+//! When several providers are enabled, BoringSSL takes precedence, followed by AWS-LC. With none
 //! enabled, certificate-generation functions return an error.
 
 use std::{
@@ -77,8 +78,21 @@ pub fn ensure_credential_valid_at(credential: &[u8], now: SystemTime) -> Result<
 #[cfg_attr(docsrs, doc(cfg(feature = "boring")))]
 pub mod boring;
 
-#[cfg(any(feature = "aws-lc", feature = "ring"))]
+#[cfg(any(feature = "boring", all(feature = "openssl", not(feature = "aws-lc"))))]
+mod native_x509;
+
+#[cfg(all(feature = "openssl", not(any(feature = "boring", feature = "aws-lc"))))]
+mod openssl_x509;
+
+#[cfg(feature = "aws-lc")]
 pub mod rcgen;
+
+#[cfg(feature = "boring")]
+use self::boring as certificate_provider;
+#[cfg(all(feature = "openssl", not(any(feature = "boring", feature = "aws-lc"))))]
+use self::openssl_x509 as certificate_provider;
+#[cfg(all(feature = "aws-lc", not(feature = "boring")))]
+use self::rcgen as certificate_provider;
 
 /// DNS or IP service identity encoded in a certificate's SAN extension.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -102,7 +116,7 @@ impl CertificateIdentity {
 
     /// This identity with a DNS name that spells an IP address taken as that address,
     /// so it is emitted as an `iPAddress` name rather than a `dNSName`.
-    #[cfg(any(feature = "boring", feature = "aws-lc", feature = "ring"))]
+    #[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
     fn canonical(&self) -> CanonicalIdentity<'_> {
         match self {
             Self::Dns(domain) => domain
@@ -113,14 +127,14 @@ impl CertificateIdentity {
     }
 }
 
-#[cfg(any(feature = "boring", feature = "aws-lc", feature = "ring"))]
+#[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CanonicalIdentity<'a> {
     Dns(&'a Domain),
     Ip(IpAddr),
 }
 
-#[cfg(any(feature = "boring", feature = "aws-lc", feature = "ring"))]
+#[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
 fn unique_canonical_identities(
     identities: &[CertificateIdentity],
 ) -> impl Iterator<Item = CanonicalIdentity<'_>> {
@@ -199,7 +213,7 @@ impl Default for CertificateValidity {
     }
 }
 
-#[cfg(any(feature = "boring", feature = "aws-lc", feature = "ring"))]
+#[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
 pub(super) fn validate_certificate_lifetime(lifetime: Duration) -> Result<(), BoxError> {
     if lifetime < Duration::from_secs(1) {
         return Err(BoxError::from_static_str(
@@ -254,7 +268,7 @@ impl Default for SelfSignedCaConfig {
     }
 }
 
-#[cfg(any(feature = "boring", feature = "aws-lc", feature = "ring"))]
+#[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum LeafCertUsage {
     ServerAuth,
@@ -300,7 +314,7 @@ impl LeafCertRequest {
 /// Name an issued leaf after its first identity when it would otherwise carry
 /// its issuer's exact subject: some path builders, Android's among them, then
 /// take it for self-issued and never reach the issuer.
-#[cfg(any(feature = "boring", feature = "aws-lc", feature = "ring"))]
+#[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
 fn keep_leaf_subject_apart_from_issuer(
     request: &mut LeafCertRequest,
     issuer_organisation: Option<&str>,
@@ -319,7 +333,7 @@ fn keep_leaf_subject_apart_from_issuer(
     });
 }
 
-#[cfg(any(feature = "boring", feature = "aws-lc", feature = "ring"))]
+#[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
 fn validate_leaf_request(request: &LeafCertRequest, usage: LeafCertUsage) -> Result<(), BoxError> {
     if !request.identities.is_empty() {
         return Ok(());
@@ -459,46 +473,30 @@ impl CertificateAuthorityData {
         &self,
         request: LeafCertRequest,
     ) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), BoxError> {
-        #[cfg(feature = "boring")]
+        #[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
         {
-            boring::issue_certificate_authority_leaf_with_usage(
+            certificate_provider::issue_certificate_authority_leaf_with_usage(
                 self,
                 request,
                 LeafCertUsage::ClientAuth,
             )
         }
-        #[cfg(all(not(feature = "boring"), any(feature = "aws-lc", feature = "ring")))]
-        {
-            rcgen::issue_certificate_authority_leaf_with_usage(
-                self,
-                request,
-                LeafCertUsage::ClientAuth,
-            )
-        }
-        #[cfg(not(any(feature = "boring", feature = "aws-lc", feature = "ring")))]
+        #[cfg(not(any(feature = "boring", feature = "aws-lc", feature = "openssl")))]
         {
             issue_certificate_authority_leaf(self, request)
         }
     }
 }
 
-#[cfg(feature = "boring")]
+#[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
 fn validate_certificate_authority_key(
     certificate: &CertificateDer<'_>,
     private_key: &PrivateKeyDer<'_>,
 ) -> Result<(), BoxError> {
-    boring::validate_certificate_authority_key(certificate, private_key)
+    certificate_provider::validate_certificate_authority_key(certificate, private_key)
 }
 
-#[cfg(all(not(feature = "boring"), any(feature = "aws-lc", feature = "ring")))]
-fn validate_certificate_authority_key(
-    certificate: &CertificateDer<'_>,
-    private_key: &PrivateKeyDer<'_>,
-) -> Result<(), BoxError> {
-    rcgen::validate_certificate_authority_key(certificate, private_key)
-}
-
-#[cfg(not(any(feature = "boring", feature = "aws-lc", feature = "ring")))]
+#[cfg(not(any(feature = "boring", feature = "aws-lc", feature = "openssl")))]
 fn validate_certificate_authority_key(
     _certificate: &CertificateDer<'_>,
     _private_key: &PrivateKeyDer<'_>,
@@ -508,21 +506,14 @@ fn validate_certificate_authority_key(
     ))
 }
 
-#[cfg(feature = "boring")]
+#[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
 fn validate_certificate_authority_chain(
     certificate_chain: &[CertificateDer<'_>],
 ) -> Result<(), BoxError> {
-    boring::validate_certificate_authority_chain(certificate_chain)
+    certificate_provider::validate_certificate_authority_chain(certificate_chain)
 }
 
-#[cfg(all(not(feature = "boring"), any(feature = "aws-lc", feature = "ring")))]
-fn validate_certificate_authority_chain(
-    certificate_chain: &[CertificateDer<'_>],
-) -> Result<(), BoxError> {
-    rcgen::validate_certificate_authority_chain(certificate_chain)
-}
-
-#[cfg(not(any(feature = "boring", feature = "aws-lc", feature = "ring")))]
+#[cfg(not(any(feature = "boring", feature = "aws-lc", feature = "openssl")))]
 fn validate_certificate_authority_chain(
     certificate_chain: &[CertificateDer<'_>],
 ) -> Result<(), BoxError> {
@@ -559,44 +550,30 @@ pub fn sha256(bytes: &[u8]) -> [u8; 32] {
     sha2::Sha256::digest(bytes).into()
 }
 
-#[cfg(feature = "boring")]
+#[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
 pub fn generate_server_auth(
     config: GeneratedServerAuthConfig,
 ) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), BoxError> {
-    boring::generate_server_auth(config)
+    certificate_provider::generate_server_auth(config)
 }
 
-#[cfg(all(not(feature = "boring"), any(feature = "aws-lc", feature = "ring")))]
-pub fn generate_server_auth(
-    config: GeneratedServerAuthConfig,
-) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), BoxError> {
-    rcgen::generate_server_auth(config)
-}
-
-#[cfg(not(any(feature = "boring", feature = "aws-lc", feature = "ring")))]
+#[cfg(not(any(feature = "boring", feature = "aws-lc", feature = "openssl")))]
 pub fn generate_server_auth(
     _config: GeneratedServerAuthConfig,
 ) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), BoxError> {
     Err(BoxError::from_static_str(
-        "enable one of the rama-crypto cert providers (boring, aws-lc, ring) to generate server auth",
+        "enable one of the rama-crypto cert providers (boring, aws-lc, openssl) to generate server auth",
     ))
 }
 
-#[cfg(feature = "boring")]
+#[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
 pub fn generate_certificate_authority(
     config: SelfSignedCaConfig,
 ) -> Result<CertificateAuthorityData, BoxError> {
-    boring::generate_certificate_authority(config)
+    certificate_provider::generate_certificate_authority(config)
 }
 
-#[cfg(all(not(feature = "boring"), any(feature = "aws-lc", feature = "ring")))]
-pub fn generate_certificate_authority(
-    config: SelfSignedCaConfig,
-) -> Result<CertificateAuthorityData, BoxError> {
-    rcgen::generate_certificate_authority(config)
-}
-
-#[cfg(not(any(feature = "boring", feature = "aws-lc", feature = "ring")))]
+#[cfg(not(any(feature = "boring", feature = "aws-lc", feature = "openssl")))]
 pub fn generate_certificate_authority(
     _config: SelfSignedCaConfig,
 ) -> Result<CertificateAuthorityData, BoxError> {
@@ -605,23 +582,15 @@ pub fn generate_certificate_authority(
     ))
 }
 
-#[cfg(feature = "boring")]
+#[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
 pub fn issue_certificate_authority_leaf(
     ca: &CertificateAuthorityData,
     request: LeafCertRequest,
 ) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), BoxError> {
-    boring::issue_certificate_authority_leaf(ca, request)
+    certificate_provider::issue_certificate_authority_leaf(ca, request)
 }
 
-#[cfg(all(not(feature = "boring"), any(feature = "aws-lc", feature = "ring")))]
-pub fn issue_certificate_authority_leaf(
-    ca: &CertificateAuthorityData,
-    request: LeafCertRequest,
-) -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), BoxError> {
-    rcgen::issue_certificate_authority_leaf(ca, request)
-}
-
-#[cfg(not(any(feature = "boring", feature = "aws-lc", feature = "ring")))]
+#[cfg(not(any(feature = "boring", feature = "aws-lc", feature = "openssl")))]
 pub fn issue_certificate_authority_leaf(
     _ca: &CertificateAuthorityData,
     _request: LeafCertRequest,
@@ -631,12 +600,30 @@ pub fn issue_certificate_authority_leaf(
     ))
 }
 
+/// Generate a self-signed client certificate and its private key.
+///
+/// # Errors
+///
+/// Returns an error if key generation or certificate signing fails.
+#[cfg(any(feature = "aws-lc", feature = "openssl"))]
+pub fn self_signed_client_auth()
+-> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), BoxError> {
+    #[cfg(feature = "aws-lc")]
+    {
+        rcgen::self_signed_client_auth()
+    }
+    #[cfg(not(feature = "aws-lc"))]
+    {
+        certificate_provider::self_signed_client_auth()
+    }
+}
+
 #[cfg(test)]
 mod spki_tests {
     use base64::{Engine as _, prelude::BASE64_STANDARD};
 
     use super::*;
-    #[cfg(not(any(feature = "boring", feature = "aws-lc", feature = "ring")))]
+    #[cfg(not(any(feature = "boring", feature = "aws-lc", feature = "openssl")))]
     use crate::pki_types::PrivatePkcs8KeyDer;
 
     const EXAMPLE_COM_CRT_B64: &str = "MIIE3DCCAsSgAwIBAgIJAN4TBpLFs4VhMA0GCSqGSIb3DQEBCwUAMBYxFDASBgNVBAMMC2V4YW1wbGUuY29tMB4XDTI0MTIwOTIwMDUxN1oXDTM0MTIwNzIwMDUxN1owFjEUMBIGA1UEAwwLZXhhbXBsZS5jb20wggIiMA0GCSqGSIb3DQEBAQUAA4ICDwAwggIKAoICAQC14A6yHqrF+5+VPljtBd9vgjTQxBCqQ7Af/7cNlFtZjOKmXz0bOCfZRjaxNNjjveztFH+VhRpH/JyM7Qd7R0FX84IyH4Z9a58jgKW/l/YM1Q4Y50WGpM9Sk5p9Q8xTWIoZPrjvh6zV4PKef87LxxqoO9QXv34d5g7dsQLbSwJ93SeggH0E5e1VvP1DW0kvu1BF6rsmF5eTyK/VNg/el9mGyMbcyhBKTpTyVT2FQYRFuZtHXHRnAocCdv887c/TsYVDffTwv7peVoOotO0twKn0SMdtybiNJyDEdcgw2bFbQu7oV/95cBurpxePzED31E64QI8emTvZ62L/c5QvP0OY3x2CSb5ctd6z7wWTJ8wkl7N8+y7Xgn1aAAfki4rWk5qfWAO3BNZo/TGyiWeoNttJ+NddfwI3+h6phK7X56vRhYSqwSnxWyQYlTJAnFQb7TMEP/k9ov2S9MzLTURLLeNiiXjvkOxi+12HzhlTNgk3X49y9f8PLxkNw37TghunAl4OvA+LdslSayFMmZbx9fm+6ZGkjcsDYnf1Mff+aoCkkUcAFg5DQFDkmvu08mJL2D+9I9OK/Yvn/qXWjhVdWLJ/k5hrQmLIs1KbQtlGvvYeC7kHY3yBK+3wt/Cnx9qwhOPJcufuEChiMcVcseGAZJhUT7gQM22v9jb9QZfhihGMpQIDAQABoy0wKzApBgNVHREEIjAgggtleGFtcGxlLmNvbYILZXhhbXBsZS5jb22HBAoAAAEwDQYJKoZIhvcNAQELBQADggIBAJBG9KcH0FG7xn2u4SA4nlwaP/v2ZWZlOwjVjHEQJF7AGaEZFVofzLoRncVnQs14Xr3SGstIBG/P30LC4zHO4Lhz0M+g/lbXhrDjTJLNX7ZNv2ZJj+6XBysJK2IuZX14YCtxhwFCuPBK1cxPDkP4nZm4u5tozLHPtZEHc4kGVQflurkTVmfhJMi5ndAOevXVgfAHRbHfh6x1kNZWDpybiPeeBvZOjRoxecsD7LA54knsSFCQe6zQRlfBUUD+RDI/ggDi3XnKdDHEkLZCH3/db4CcneyzzVkaNcvpOS6ZT6akDLmR8qAglTrADdsnNVzyWzNbBhXQEFoygY3F2rVQndTLoEFGMx7U2d3Fz8sVN/F2SzBYxtrwgj5rQC8tOhHZPVgQLXu6NRRZHEQgypDtGP0H4SUNcGb1Lw27E43KSIT9CpY8Z3SG34G4bYGfpdMN3wtoXG7BtrdmInNWiT+ygh+iJCSaSsAWtaPRnx/9uGLwUNVjzVxJhxGKBbf1hJ5g1x3zMeL73wrsiY6RBa6tWx9SHbRoq8htbkQAnP0tMOavGiTApFquBYDe2gYbuq5jh4yTbNyuxR4WW6m6Bvj7YhUREXQnTDonUwHzw2P29T95z52aPb5PaZYHgg4S26zRV+/Dc8E3oLkjgCyaDuQO4uUpmtT8ssTolIFNr2QUzD12";
@@ -656,7 +643,7 @@ mod spki_tests {
         spki_sha256(&CertificateDer::from(vec![1, 2, 3])).unwrap_err();
     }
 
-    #[cfg(not(any(feature = "boring", feature = "aws-lc", feature = "ring")))]
+    #[cfg(not(any(feature = "boring", feature = "aws-lc", feature = "openssl")))]
     #[test]
     fn certificate_authority_key_validation_requires_a_provider() {
         let error = CertificateAuthorityData::try_new(
@@ -671,20 +658,21 @@ mod spki_tests {
     }
 }
 
-#[cfg(all(test, any(feature = "boring", feature = "aws-lc", feature = "ring")))]
+#[cfg(all(test, any(feature = "boring", feature = "aws-lc", feature = "openssl")))]
 mod tests {
     use std::{assert_matches, net::Ipv4Addr};
 
     use x509_parser::prelude::*;
 
     use super::*;
-    #[cfg(any(feature = "aws-lc", feature = "ring"))]
+    #[cfg(feature = "aws-lc")]
     use crate::dep::rcgen::{
         CertificateParams, CustomExtension, KeyPair, PublicKeyData as _, SanType,
     };
+    #[cfg(any(feature = "boring", feature = "aws-lc"))]
     use crate::pki_types::PrivatePkcs8KeyDer;
 
-    #[cfg(any(feature = "aws-lc", feature = "ring"))]
+    #[cfg(feature = "aws-lc")]
     #[test]
     fn public_key_comparison_accepts_challenge_extensions_and_rejects_other_keys() {
         let key = KeyPair::generate().unwrap();
@@ -726,7 +714,7 @@ mod tests {
                 -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), BoxError>;
         let generators: &[(&str, Generate)] = &[
             ("default", generate_server_auth),
-            #[cfg(any(feature = "aws-lc", feature = "ring"))]
+            #[cfg(feature = "aws-lc")]
             ("rcgen", rcgen::generate_server_auth),
         ];
         for (name, generate) in generators {
@@ -765,7 +753,7 @@ mod tests {
                 -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), BoxError>;
         let generators: &[(&str, Generate)] = &[
             ("default", generate_server_auth),
-            #[cfg(any(feature = "aws-lc", feature = "ring"))]
+            #[cfg(feature = "aws-lc")]
             ("secondary", rcgen::generate_server_auth),
         ];
         let ip = IpAddr::from([192, 0, 2, 1]);
@@ -805,7 +793,7 @@ mod tests {
                 -> Result<(Vec<CertificateDer<'static>>, PrivateKeyDer<'static>), BoxError>;
         let generators: &[(&str, Generate)] = &[
             ("default", generate_server_auth),
-            #[cfg(any(feature = "aws-lc", feature = "ring"))]
+            #[cfg(feature = "aws-lc")]
             ("rcgen", rcgen::generate_server_auth),
         ];
         for (name, generate) in generators {
@@ -847,7 +835,7 @@ mod tests {
         let ca = CertificateAuthorityData::generate(SelfSignedCaConfig::default()).unwrap();
         let kinds = [
             CertificateKeyKind::EcP256,
-            #[cfg(any(feature = "boring", feature = "aws-lc"))]
+            #[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
             CertificateKeyKind::Rsa2048,
         ];
         for key_kind in kinds {
@@ -1357,11 +1345,12 @@ mod tests {
         assert_eq!(ca.certificate_chain().len(), 2);
     }
 
-    #[cfg(all(not(feature = "boring"), any(feature = "aws-lc", feature = "ring")))]
+    #[cfg(all(not(feature = "boring"), feature = "aws-lc"))]
     #[test]
-    fn rcgen_certificate_authority_accepts_valid_intermediate_chain() {
-        fn ca_params(common_name: &str) -> ::rcgen::CertificateParams {
-            let mut params = ::rcgen::CertificateParams::new(Vec::new()).expect("CA parameters");
+    fn rcgen_certificate_authority_accepts_only_a_signed_intermediate_chain() -> Result<(), BoxError>
+    {
+        fn ca_params(common_name: &str) -> Result<::rcgen::CertificateParams, ::rcgen::Error> {
+            let mut params = ::rcgen::CertificateParams::new(Vec::new())?;
             params.distinguished_name = ::rcgen::DistinguishedName::new();
             params
                 .distinguished_name
@@ -1371,29 +1360,40 @@ mod tests {
                 ::rcgen::KeyUsagePurpose::KeyCertSign,
                 ::rcgen::KeyUsagePurpose::CrlSign,
             ];
-            params
+            Ok(params)
         }
 
-        let root_params = ca_params("Rama rcgen Root CA");
-        let root_key = ::rcgen::KeyPair::generate().expect("generate root key");
-        let root_cert = root_params
-            .self_signed(&root_key)
-            .expect("generate root certificate");
+        let root_params = ca_params("Rama rcgen Root CA")?;
+        let root_key = KeyPair::generate()?;
+        let root_cert = root_params.self_signed(&root_key)?;
+        let wrong_key = KeyPair::generate()?;
+        let wrong_root = root_params.self_signed(&wrong_key)?;
         let root_issuer = ::rcgen::Issuer::new(root_params, root_key);
 
-        let intermediate_params = ca_params("Rama rcgen Intermediate CA");
-        let intermediate_key = ::rcgen::KeyPair::generate().expect("generate intermediate key");
-        let intermediate_cert = intermediate_params
-            .signed_by(&intermediate_key, &root_issuer)
-            .expect("generate intermediate certificate");
-        let intermediate_key_der = intermediate_key.serialize_der();
+        let intermediate_params = ca_params("Rama rcgen Intermediate CA")?;
+        let intermediate_key = KeyPair::generate()?;
+        let intermediate_cert: CertificateDer<'static> = intermediate_params
+            .signed_by(&intermediate_key, &root_issuer)?
+            .into();
+        let intermediate_key: PrivateKeyDer<'static> =
+            PrivatePkcs8KeyDer::from(intermediate_key.serialize_der()).into();
 
         let ca = CertificateAuthorityData::try_new(
-            vec![intermediate_cert.into(), root_cert.into()],
-            PrivatePkcs8KeyDer::from(intermediate_key_der).into(),
-        )
-        .expect("accept valid rcgen CA chain");
+            vec![intermediate_cert.clone(), root_cert.into()],
+            intermediate_key.clone_key(),
+        )?;
         assert_eq!(ca.certificate_chain().len(), 2);
+        if CertificateAuthorityData::try_new(
+            vec![intermediate_cert, wrong_root.into()],
+            intermediate_key,
+        )
+        .is_ok()
+        {
+            return Err(BoxError::from_static_str(
+                "accepted an intermediate signed by a different root key",
+            ));
+        }
+        Ok(())
     }
 
     #[test]

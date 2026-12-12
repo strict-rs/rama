@@ -39,5 +39,5 @@ mod tls_stream;
 pub use tls_stream::{RustlsTlsStream, TlsStream};
 
 #[cfg(test)]
-#[cfg(any(feature = "aws-lc", feature = "ring"))]
+#[cfg(any(feature = "aws-lc", feature = "openssl"))]
 mod resumption_tests;

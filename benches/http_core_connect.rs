@@ -182,7 +182,7 @@ fn pooled_tls_connector_future(bencher: divan::Bencher) {
         .bench_local_values(|request| black_box(Box::pin(connector.serve(request))));
 }
 
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 mod roundtrip {
     use rama::{
         Layer, Service,

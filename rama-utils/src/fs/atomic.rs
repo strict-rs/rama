@@ -76,13 +76,16 @@ pub fn atomic_write_sync(path: impl AsRef<Path>, contents: impl AsRef<[u8]>) -> 
 
 core::cfg_select! {
     // These targets lack one or more required directory-relative operations.
-    all(unix, any(
-        target_os = "espidf",
-        target_os = "horizon",
-        target_os = "l4re",
-        target_os = "redox",
-        target_os = "vita"
-    )) => {
+    all(
+        unix,
+        any(
+            target_os = "espidf",
+            target_os = "horizon",
+            target_os = "l4re",
+            target_os = "redox",
+            target_os = "vita"
+        )
+    ) => {
         fn atomic_write_with(
             _path: &Path,
             _write: impl FnOnce(&mut fs::File) -> io::Result<()>,
@@ -157,7 +160,9 @@ core::cfg_select! {
                     directory.sync_all().map_err(|err| {
                         io::Error::new(
                             err.kind(),
-                            format!("replaced the file but failed to sync its parent directory: {err}"),
+                            format!(
+                                "replaced the file but failed to sync its parent directory: {err}"
+                            ),
                         )
                     })
                 }
@@ -196,9 +201,8 @@ core::cfg_select! {
             };
 
             pub(super) fn c_name(name: &OsStr) -> io::Result<CString> {
-                CString::new(name.as_bytes()).map_err(|err| {
-                    io::Error::new(io::ErrorKind::InvalidInput, err)
-                })
+                CString::new(name.as_bytes())
+                    .map_err(|err| io::Error::new(io::ErrorKind::InvalidInput, err))
             }
 
             pub(super) fn create(directory: &fs::File, name: &CStr) -> io::Result<fs::File> {
@@ -217,8 +221,8 @@ core::cfg_select! {
                         target_os = "freebsd",
                         target_os = "dragonfly",
                         all(target_os = "android", target_pointer_width = "32")
-                    ) => { 0o600 as libc::c_int }
-                    _ => { 0o600 as libc::mode_t }
+                    ) => 0o600 as libc::c_int,
+                    _ => 0o600 as libc::mode_t,
                 };
 
                 // SAFETY: POSIX openat reads the NUL-terminated name for the
@@ -248,9 +252,8 @@ core::cfg_select! {
                 // SAFETY: POSIX renameat reads both NUL-terminated names
                 // only during the call. Both pointers point to their live
                 // CStr buffers, and the borrowed File keeps fd open.
-                let status = unsafe {
-                    libc::renameat(fd, staging.as_ptr(), fd, destination.as_ptr())
-                };
+                let status =
+                    unsafe { libc::renameat(fd, staging.as_ptr(), fd, destination.as_ptr()) };
                 if status == -1 {
                     return Err(io::Error::last_os_error());
                 }

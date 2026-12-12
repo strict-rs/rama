@@ -28,14 +28,14 @@ use rama::{
 
 #[cfg(feature = "boring")]
 use rama::quic::tls::BoringTlsProvider;
-#[cfg(all(feature = "rustls", any(feature = "ring", feature = "aws-lc")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 use rama::quic::tls::default_tls_provider;
 
 async fn peer_offers() -> Result<(), BoxError> {
     let providers: Vec<Arc<dyn QuicClientConfigProvider>> = vec![
         #[cfg(feature = "boring")]
         Arc::new(BoringTlsProvider::new()),
-        #[cfg(all(feature = "rustls", any(feature = "ring", feature = "aws-lc")))]
+        #[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
         default_tls_provider()?,
     ];
 

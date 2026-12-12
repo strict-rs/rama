@@ -288,7 +288,8 @@ impl<E> QuicConnector<E> {
         test,
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "aws-lc", feature = "ring"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     async fn prepare(&self, input: &ConnectRequest) -> Result<Prepared, ConnectionError> {

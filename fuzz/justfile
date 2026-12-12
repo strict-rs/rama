@@ -1,4 +1,4 @@
-# The workspace fuzz targets, run with `cargo fuzz` on nightly.
+# The fuzz targets, a standalone crate run with `cargo fuzz` on nightly.
 #
 # Invoke from the repository root as `just fuzz/<recipe>`; `just fuzz/` lists them. Every
 # recipe that takes `SECONDS` runs each of its targets for that long, and 0 runs until

@@ -3,7 +3,7 @@
 //! ALPN `http/1.1`), with draining of abandoned bodies on and off.
 //!
 //! ```sh
-//! cargo bench --bench http1_body_drain --features http-full,rustls,ring
+//! cargo bench --bench http1_body_drain --features http-full,rustls-openssl
 //! ```
 //!
 //! Each sample is a sequence of requests on a client and origin reused

@@ -83,7 +83,7 @@ log "php-fpm ready"
 # ── 2) Boot the rama example ─────────────────────────────────────────────
 log "building rama example"
 (cd "$REPO_ROOT" && cargo build -p rama-examples --bin fastcgi_php_gateway \
-    --features http-full,fastcgi,rustls,aws-lc) >/dev/null
+    --features http-full,fastcgi,rustls-aws-lc) >/dev/null
 
 log "starting rama gateway on https://$RAMA_FASTCGI_PHP_LISTEN"
 if [[ "$MODE" == "test" ]]; then

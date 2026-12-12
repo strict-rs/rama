@@ -127,7 +127,10 @@ use rama::{
 #[cfg(all(
     feature = "http-full",
     any(
-        all(feature = "rustls", any(feature = "aws-lc", feature = "ring")),
+        all(
+            feature = "rustls",
+            any(feature = "aws-lc", feature = "rustls-openssl")
+        ),
         feature = "boring"
     )
 ))]
@@ -565,7 +568,7 @@ impl ExampleRunner {
 
             #[cfg(all(
                 feature = "rustls",
-                any(feature = "aws-lc", feature = "ring"),
+                any(feature = "aws-lc", feature = "rustls-openssl"),
                 not(feature = "boring")
             ))]
             let inner_client = {

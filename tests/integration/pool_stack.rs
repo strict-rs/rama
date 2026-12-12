@@ -12,11 +12,7 @@ use rama::{
         client::{ConnectRequest, ConnectionError, EstablishedClientConnection},
         tls::ApplicationProtocol,
     },
-    quic::{
-        ServerConfig, TransportConfig,
-        test_utils::MockQuicConnectorService,
-        tls::{BoringTlsProvider, TlsOptions},
-    },
+    quic::{ServerConfig, TransportConfig, test_utils::MockQuicConnectorService, tls::TlsOptions},
     service::service_fn,
     tls::{
         client::{ServerVerifyMode, TlsClientConfig},
@@ -226,12 +222,11 @@ fn quic_server_config() -> ServerConfig {
         .configure_transport(&mut transport)
         .unwrap();
     let auth = ServerAuthData::new_generated(GeneratedServerAuthConfig::default()).unwrap();
-    let mut config = ServerConfig::try_from_rama_tls_with_provider(
+    let mut config = ServerConfig::try_from_rama_tls(
         &TlsServerConfig::new()
             .with_server_auth(auth)
             .with_alpn([ApplicationProtocol::HTTP_3].into_iter().collect()),
         TlsOptions::default(),
-        &BoringTlsProvider::new(),
     )
     .unwrap();
     config.set_transport_config(Arc::new(transport));

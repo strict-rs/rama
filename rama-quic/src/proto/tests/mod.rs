@@ -65,7 +65,7 @@ mod validation;
 mod version;
 mod zero_cid_routes;
 
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 use rama_tls_rustls::dep::rustls::NamedGroup;
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 use wasm_bindgen_test::wasm_bindgen_test as test;
@@ -208,7 +208,7 @@ fn lifecycle() {
 }
 
 // The Rustls adapter additionally supports the pre-RFC transport-parameter codepoint.
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 #[test]
 fn draft_version_compat() {
     let _guard = subscribe();
@@ -1365,7 +1365,7 @@ fn zero_rtt_happypath() {
     assert_eq!(pair.client_conn_mut(client_ch).stats().path.lost_packets, 0);
 }
 
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 #[test]
 fn zero_rtt_rejection() {
     let _guard = subscribe();
@@ -1708,7 +1708,7 @@ fn a_pending_attempt_survives_its_server_config_being_cleared() {
     pair.server.reject(incoming);
 }
 
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 #[test]
 fn server_reports_negotiated_alpn_after_hello_retry() {
     let provider = crypto::rustls::configured_provider();
@@ -1800,7 +1800,7 @@ fn alpn_success() {
     );
 }
 
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 #[test]
 fn server_alpn_unset() {
     let _guard = subscribe();
@@ -1822,7 +1822,7 @@ fn server_alpn_unset() {
     }
 }
 
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 #[test]
 fn client_alpn_unset() {
     let _guard = subscribe();
@@ -6343,7 +6343,7 @@ fn application_close_in_initial_is_rejected() {
 /// The default `aws-lc` provider prefers a post-quantum key exchange, which roughly doubles the
 /// ClientHello. Sequence tests pin a classic key exchange (`test_provider`); this test keeps the
 /// production provider and checks the large handshake flight still completes and carries data.
-#[cfg(all(feature = "rustls", feature = "aws-lc", not(feature = "ring")))]
+#[cfg(feature = "rustls-aws-lc")]
 #[test]
 fn post_quantum_handshake_and_transfer() {
     let _guard = subscribe();
@@ -6419,7 +6419,7 @@ fn post_quantum_handshake_and_transfer() {
 
 /// IANA `NamedGroup` codes used by the key-exchange assertions
 const X25519: u16 = 0x001d;
-#[cfg(all(feature = "rustls", feature = "aws-lc", not(feature = "ring")))]
+#[cfg(feature = "rustls-aws-lc")]
 const X25519MLKEM768: u16 = 0x11ec;
 
 /// The simulator fixtures pin a classic key exchange so packet sequences stay provider independent

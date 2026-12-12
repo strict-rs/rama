@@ -2771,7 +2771,7 @@ async fn http2_without_alpn_respects_policy_and_pool_reuse() {
             if rustls
                 && !cfg!(all(
                     feature = "rustls",
-                    any(feature = "ring", feature = "aws-lc")
+                    any(feature = "aws-lc", feature = "rustls-openssl")
                 ))
             {
                 continue;

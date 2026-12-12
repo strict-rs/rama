@@ -1,6 +1,6 @@
-//! An AWS-LC Rama run must reject native configs built with Quinn's independent Ring provider.
+//! An OpenSSL Rama run must reject native configs built with Quinn's independent AWS-LC provider.
 
-#![cfg(feature = "rustls-aws-lc")]
+#![cfg(feature = "rustls-openssl")]
 
 use interop_common::{
     backend,
@@ -9,32 +9,28 @@ use interop_common::{
 use std::sync::Arc;
 
 #[test]
-fn rama_aws_lc_rejects_native_ring_configs() {
+fn rama_openssl_rejects_native_aws_lc_configs() {
     let identity = server_identity();
-    #[expect(
-        deprecated,
-        reason = "the ring backend has no post-quantum key exchange"
-    )]
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
     let mut roots = rustls::RootCertStore::empty();
     roots
         .add(anchor_of(&identity))
         .expect("test identity is trusted");
     let client = rustls::ClientConfig::builder_with_provider(provider.clone())
         .with_protocol_versions(&[&rustls::version::TLS13])
-        .expect("Ring supports TLS 1.3")
+        .expect("AWS-LC supports TLS 1.3")
         .with_root_certificates(roots)
         .with_no_client_auth();
     let server = rustls::ServerConfig::builder_with_provider(provider)
         .with_protocol_versions(&[&rustls::version::TLS13])
-        .expect("Ring supports TLS 1.3")
+        .expect("AWS-LC supports TLS 1.3")
         .with_no_client_auth()
         .with_single_cert(identity.cert_chain, identity.private_key)
-        .expect("Ring accepts the identity");
+        .expect("AWS-LC accepts the identity");
     let client_error =
-        backend::verify_client(client).expect_err("Rama must reject the Ring client provider");
+        backend::verify_client(client).expect_err("Rama must reject the AWS-LC client provider");
     let server_error =
-        backend::verify_server(server).expect_err("Rama must reject the Ring server provider");
+        backend::verify_server(server).expect_err("Rama must reject the AWS-LC server provider");
     for error in [client_error, server_error] {
         assert_eq!(
             error.to_string(),

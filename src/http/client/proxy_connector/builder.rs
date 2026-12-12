@@ -1055,7 +1055,9 @@ core::cfg_select! {
         pub type ProxyConnectUdpNotEnabled<C, B = ResponseBody> =
             ProxyConnectUdpMethod<ProxyMethodNotEnabled<C>, B>;
 
-        pub(super) fn connect_udp_not_enabled<C, B>(scope: &WeakScope) -> ProxyConnectUdpNotEnabled<C, B> {
+        pub(super) fn connect_udp_not_enabled<C, B>(
+            scope: &WeakScope,
+        ) -> ProxyConnectUdpNotEnabled<C, B> {
             MaybeProxiedConnector::new(
                 UdpConnector::new(),
                 HttpConnectUdpProxyConnector::new(
@@ -1074,7 +1076,9 @@ core::cfg_select! {
         /// this build is the only one it has.
         pub type ProxyConnectUdpNotEnabled<C, B = ResponseBody> = ProxyConnectUdpMethod<C, B>;
 
-        pub(super) fn connect_udp_not_enabled<C, B>(_scope: &WeakScope) -> ProxyConnectUdpNotEnabled<C, B> {
+        pub(super) fn connect_udp_not_enabled<C, B>(
+            _scope: &WeakScope,
+        ) -> ProxyConnectUdpNotEnabled<C, B> {
             ProxyMethodNotEnabled::HTTP_CONNECT_UDP
         }
     }

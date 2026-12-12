@@ -1,7 +1,4 @@
-#[cfg(all(feature = "aws-lc", not(feature = "ring")))]
 use rama_crypto::dep::aws_lc_rs::{aead, error, hkdf};
-#[cfg(feature = "ring")]
-use rama_crypto::dep::ring::{aead, error, hkdf};
 
 use crate::proto::crypto::{self};
 use rama_quic_proto::crypto::CryptoError;

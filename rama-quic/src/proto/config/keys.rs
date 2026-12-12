@@ -1,14 +1,12 @@
 use std::fmt;
-#[cfg(any(feature = "aws-lc", feature = "ring", feature = "boring"))]
+#[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
 use std::sync::Arc;
 
-#[cfg(all(feature = "aws-lc", not(feature = "ring")))]
+#[cfg(feature = "aws-lc")]
 use rama_crypto::dep::aws_lc_rs::hkdf;
-#[cfg(feature = "ring")]
-use rama_crypto::dep::ring::hkdf;
 use rama_crypto::hmac::HmacSha2;
 
-#[cfg(any(feature = "aws-lc", feature = "ring", feature = "boring"))]
+#[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
 use crate::proto::{config::ConfigError, crypto::HandshakeTokenKey};
 
 /// Bytes of secret material accepted by the fixed-size key constructors.
@@ -55,11 +53,11 @@ impl fmt::Debug for StatelessResetKey {
 /// generates one. The same secrecy applies as for [`StatelessResetKey`].
 ///
 /// The material is derived with HKDF-SHA256 whichever provider is compiled in.
-#[cfg(any(feature = "aws-lc", feature = "ring", feature = "boring"))]
+#[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
 #[derive(Clone)]
 pub struct AddressTokenKey(Arc<dyn HandshakeTokenKey>);
 
-#[cfg(any(feature = "aws-lc", feature = "ring", feature = "boring"))]
+#[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
 impl AddressTokenKey {
     /// Construct a key from a seed of [`KEY_MATERIAL_SIZE`] bytes.
     #[must_use]
@@ -78,9 +76,11 @@ impl AddressTokenKey {
     }
 
     pub(super) fn from_material(material: &[u8]) -> Self {
-        #[cfg(any(feature = "aws-lc", feature = "ring"))]
+        #[cfg(feature = "aws-lc")]
         let key = hkdf::Salt::new(hkdf::HKDF_SHA256, &[]).extract(material);
-        #[cfg(not(any(feature = "aws-lc", feature = "ring")))]
+        #[cfg(all(feature = "openssl", not(feature = "aws-lc")))]
+        let key = crate::proto::crypto::openssl::TokenKey::from_material(material);
+        #[cfg(not(any(feature = "aws-lc", feature = "openssl")))]
         let key = crate::proto::crypto::boring::token::TokenKey::from_material(material);
         Self(Arc::new(key))
     }
@@ -90,7 +90,7 @@ impl AddressTokenKey {
     }
 }
 
-#[cfg(any(feature = "aws-lc", feature = "ring", feature = "boring"))]
+#[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
 impl fmt::Debug for AddressTokenKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("AddressTokenKey")
@@ -123,7 +123,7 @@ mod tests {
         );
     }
 
-    #[cfg(any(feature = "aws-lc", feature = "ring", feature = "boring"))]
+    #[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
     #[test]
     fn address_token_key_validates_material_and_hides_it() {
         let short = [0x5a; KEY_MATERIAL_SIZE - 1];
@@ -137,7 +137,7 @@ mod tests {
         assert_eq!(format!("{key:?}"), "AddressTokenKey");
     }
 
-    #[cfg(any(feature = "aws-lc", feature = "ring", feature = "boring"))]
+    #[cfg(any(feature = "boring", feature = "aws-lc", feature = "openssl"))]
     #[test]
     fn address_tokens_are_the_same_on_every_provider() {
         let sealing = AddressTokenKey::from_seed(&[0x4b; KEY_MATERIAL_SIZE]).into_key();

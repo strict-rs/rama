@@ -55,9 +55,9 @@ use rama_tls::{
 };
 
 use super::*;
-#[cfg(all(feature = "rustls", any(feature = "ring", feature = "aws-lc")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 use crate::proto::crypto::rustls;
-#[cfg(all(feature = "rustls", any(feature = "aws-lc", feature = "ring")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 use crate::{proto::crypto::rustls::configured_provider, tls::RustlsTlsProvider};
 use crate::{
     proto::crypto::{
@@ -798,12 +798,12 @@ fn client_authentication_is_verified_and_retained_on_resumption() {
             &BoringTlsProvider::new() as &dyn TestTlsProvider,
             &BoringTlsProvider::new() as &dyn TestTlsProvider,
         ),
-        #[cfg(all(feature = "rustls", any(feature = "ring", feature = "aws-lc")))]
+        #[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
         (
             &RustlsTlsProvider::new(configured_provider()) as &dyn TestTlsProvider,
             &BoringTlsProvider::new() as &dyn TestTlsProvider,
         ),
-        #[cfg(all(feature = "rustls", any(feature = "ring", feature = "aws-lc")))]
+        #[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
         (
             &BoringTlsProvider::new() as &dyn TestTlsProvider,
             &RustlsTlsProvider::new(configured_provider()) as &dyn TestTlsProvider,
@@ -874,7 +874,7 @@ fn peer_chains_are_in_the_summary_only_when_stored() {
             &BoringTlsProvider::new() as &dyn TestTlsProvider,
             &BoringTlsProvider::new() as &dyn TestTlsProvider,
         ),
-        #[cfg(all(feature = "rustls", any(feature = "ring", feature = "aws-lc")))]
+        #[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
         (
             &RustlsTlsProvider::new(configured_provider()) as &dyn TestTlsProvider,
             &RustlsTlsProvider::new(configured_provider()) as &dyn TestTlsProvider,
@@ -928,7 +928,7 @@ fn peer_chains_are_in_the_summary_only_when_stored() {
     }
 }
 
-#[cfg(all(feature = "rustls", any(feature = "ring", feature = "aws-lc")))]
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
 #[test]
 fn both_directions_interoperate_with_rustls() {
     for boring_client in [true, false] {
@@ -983,12 +983,12 @@ async fn udp_endpoints_exchange_streams_datagrams_and_early_data() {
             &BoringTlsProvider::new() as &dyn TestTlsProvider,
             &BoringTlsProvider::new() as &dyn TestTlsProvider,
         ),
-        #[cfg(all(feature = "rustls", any(feature = "ring", feature = "aws-lc")))]
+        #[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
         (
             &BoringTlsProvider::new() as &dyn TestTlsProvider,
             &RustlsTlsProvider::new(configured_provider()) as &dyn TestTlsProvider,
         ),
-        #[cfg(all(feature = "rustls", any(feature = "ring", feature = "aws-lc")))]
+        #[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
         (
             &RustlsTlsProvider::new(configured_provider()) as &dyn TestTlsProvider,
             &BoringTlsProvider::new() as &dyn TestTlsProvider,

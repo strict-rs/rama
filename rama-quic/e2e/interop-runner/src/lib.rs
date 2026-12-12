@@ -6,15 +6,19 @@ use rama::quic::tls::{QuicClientConfigProvider, QuicServerConfigProvider, TlsOpt
 #[cfg(not(feature = "boring"))]
 use rama::quic::tls::{default_server_tls_provider, default_tls_provider};
 #[cfg(any(
-    all(feature = "rustls-ring", feature = "rustls-aws-lc"),
+    all(feature = "rustls-openssl", feature = "rustls-aws-lc"),
     all(
         feature = "boring",
-        any(feature = "rustls-ring", feature = "rustls-aws-lc")
+        any(feature = "rustls-openssl", feature = "rustls-aws-lc")
     ),
 ))]
-compile_error!("select exactly one Rama TLS backend: boring, rustls-ring or rustls-aws-lc");
-#[cfg(not(any(feature = "boring", feature = "rustls-ring", feature = "rustls-aws-lc")))]
-compile_error!("select a Rama TLS backend: boring, rustls-ring or rustls-aws-lc");
+compile_error!("select exactly one Rama TLS backend: boring, rustls-openssl or rustls-aws-lc");
+#[cfg(not(any(
+    feature = "boring",
+    feature = "rustls-openssl",
+    feature = "rustls-aws-lc"
+)))]
+compile_error!("select a Rama TLS backend: boring, rustls-openssl or rustls-aws-lc");
 
 pub mod client;
 mod http3;

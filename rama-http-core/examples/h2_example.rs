@@ -24,7 +24,7 @@ use rama_http_types::{Method, Request};
 
 use tokio::net::TcpStream;
 use tokio_rustls::TlsConnector;
-use tokio_rustls::rustls::{RootCertStore, pki_types::ServerName};
+use tokio_rustls::rustls::{ClientConfig, RootCertStore, crypto::aws_lc_rs, pki_types::ServerName};
 
 use std::net::ToSocketAddrs;
 
@@ -35,9 +35,11 @@ const ALPN_H2: &str = "h2";
 pub async fn main() -> Result<(), BoxError> {
     let tls_client_config = std::sync::Arc::new({
         let root_store = RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-        let mut c = tokio_rustls::rustls::ClientConfig::builder()
-            .with_root_certificates(root_store)
-            .with_no_client_auth();
+        let mut c =
+            ClientConfig::builder_with_provider(std::sync::Arc::new(aws_lc_rs::default_provider()))
+                .with_safe_default_protocol_versions()?
+                .with_root_certificates(root_store)
+                .with_no_client_auth();
         c.alpn_protocols.push(ALPN_H2.as_bytes().to_owned());
         c
     });

@@ -5,11 +5,11 @@
 //! token's datagram semantics with [`HttpDatagrams`]; with QUIC DATAGRAM negotiated both ways
 //! they travel natively (unreliable), otherwise as DATAGRAM capsules.
 //!
-//! Run with `--features http-full,rustls,ring` (or `http-full,boring`):
+//! Run with `--features http-full,rustls-openssl` (or `http-full,boring`):
 //!
 //! ```sh
-//! cargo run -p rama-examples --bin http_datagram_echo --features http-full,rustls,ring -- server --cert cert.pem --key key.pem
-//! cargo run -p rama-examples --bin http_datagram_echo --features http-full,rustls,ring -- client --ca cert.pem --url https://localhost:4433/echo --datagram hello
+//! cargo run -p rama-examples --bin http_datagram_echo --features http-full,rustls-openssl -- server --cert cert.pem --key key.pem
+//! cargo run -p rama-examples --bin http_datagram_echo --features http-full,rustls-openssl -- client --ca cert.pem --url https://localhost:4433/echo --datagram hello
 //! ```
 
 use clap::{Parser, Subcommand};

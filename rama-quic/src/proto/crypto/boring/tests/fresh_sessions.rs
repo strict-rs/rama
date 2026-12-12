@@ -5,11 +5,11 @@ use crate::tls::ClientSessionPolicy;
 
 #[test]
 fn fresh_client_policy_keeps_full_handshakes_across_providers_and_versions() {
-    #[cfg(all(feature = "rustls", any(feature = "ring", feature = "aws-lc")))]
+    #[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
     let rustls = RustlsTlsProvider::new(configured_provider());
     let providers: &[&dyn TestTlsProvider] = &[
         &BoringTlsProvider::new(),
-        #[cfg(all(feature = "rustls", any(feature = "ring", feature = "aws-lc")))]
+        #[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
         &rustls,
     ];
     for provider in providers {

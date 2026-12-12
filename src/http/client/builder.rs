@@ -1942,7 +1942,8 @@ mod tests {
         feature = "quic",
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "ring", feature = "aws-lc"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     use {
@@ -2267,7 +2268,8 @@ mod tests {
         feature = "quic",
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "ring", feature = "aws-lc"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     #[derive(Clone)]
@@ -2279,7 +2281,8 @@ mod tests {
         feature = "quic",
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "ring", feature = "aws-lc"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     impl DnsAddressResolver for RecordingResolver {
@@ -2308,7 +2311,8 @@ mod tests {
         feature = "quic",
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "ring", feature = "aws-lc"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     struct RecordingDnsLayer {
@@ -2320,7 +2324,8 @@ mod tests {
         feature = "quic",
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "ring", feature = "aws-lc"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     impl<S> Layer<S> for RecordingDnsLayer {
@@ -2336,7 +2341,8 @@ mod tests {
         feature = "quic",
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "ring", feature = "aws-lc"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     #[tokio::test]
@@ -2419,7 +2425,8 @@ mod tests {
         feature = "quic",
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "ring", feature = "aws-lc"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     #[tokio::test]
@@ -2459,7 +2466,8 @@ mod tests {
         feature = "quic",
         any(
             feature = "boring",
-            all(feature = "rustls", any(feature = "ring", feature = "aws-lc"))
+            feature = "rustls-aws-lc",
+            feature = "rustls-openssl"
         )
     ))]
     #[tokio::test]

@@ -532,11 +532,7 @@ async fn rustls_dynamic_certificate_selection_uses_observed_ip_sni() {
     #[cfg(feature = "aws-lc")]
     let provider = rustls::crypto::aws_lc_rs::default_provider;
     #[cfg(not(feature = "aws-lc"))]
-    #[expect(
-        deprecated,
-        reason = "the ring backend has no post-quantum key exchange"
-    )]
-    let provider = rustls::crypto::ring::default_provider;
+    let provider = rama_tls_rustls::dep::rustls_openssl::default_provider;
     let config = |ip| {
         let (auth, _) = issued(vec![CertificateIdentity::Ip(ip)]);
         Arc::new(

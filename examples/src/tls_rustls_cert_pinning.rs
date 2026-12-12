@@ -3,12 +3,12 @@
 //! In one terminal:
 //! ```sh
 //! RAMA_TLS_RUSTLS_DYNAMIC_CERTS_ADDR=127.0.0.1:14806 \
-//!     cargo run -p rama-examples --bin tls_rustls_dynamic_certs --features=http-full,rustls,aws-lc
+//!     cargo run -p rama-examples --bin tls_rustls_dynamic_certs --features=http-full,rustls-aws-lc
 //! ```
 //!
 //! In another terminal:
 //! ```sh
-//! cargo run -p rama-examples --bin tls_rustls_cert_pinning --features=http-full,rustls,aws-lc -- \
+//! cargo run -p rama-examples --bin tls_rustls_cert_pinning --features=http-full,rustls-aws-lc -- \
 //!     --insecure https://127.0.0.1:14806 examples/assets/example.com.crt
 //! ```
 //!
@@ -26,7 +26,7 @@
 //! # copy the hash, e.g. 'sha256/tdjz7o5j27MAN6uFM2/pKGMGSbSyBMSiSU1r5qw4JDM='
 //! # and use it as for example below:
 //!
-//! cargo run -p rama-examples --bin tls_rustls_cert_pinning --features=http-full,rustls,aws-lc -- \
+//! cargo run -p rama-examples --bin tls_rustls_cert_pinning --features=http-full,rustls-aws-lc -- \
 //!     https://example.com \
 //!     'sha256/tdjz7o5j27MAN6uFM2/pKGMGSbSyBMSiSU1r5qw4JDM='
 //! ```

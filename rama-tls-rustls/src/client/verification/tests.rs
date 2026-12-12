@@ -1,12 +1,12 @@
 use super::*;
 use crate::client::connector_data::NativeClientConfig;
 use rama_tls::client::TlsClientConfig;
-#[cfg(any(feature = "aws-lc", feature = "ring"))]
+#[cfg(any(feature = "aws-lc", feature = "openssl"))]
 use {
     crate::client::RustlsTlsConnectorConfig, rama_core::error::BoxErrorExt as _,
     rama_net::tls::ApplicationProtocol, rustls::ClientConfig,
 };
-#[cfg(all(unix, feature = "ring"))]
+#[cfg(all(unix, feature = "openssl"))]
 use {
     crate::{client::RustlsClientConfigExt as _, verify::NoServerCertVerifier},
     std::{
@@ -62,10 +62,9 @@ fn derived_cache_is_shared_by_clones_and_respects_capacity() {
     assert_eq!(second_store.len(), 1);
 }
 
-#[cfg(any(feature = "aws-lc", feature = "ring"))]
+#[cfg(any(feature = "aws-lc", feature = "openssl"))]
 #[test]
 fn native_config_cache_is_bounded_and_shared_by_clones() {
-    crate::ensure_default_crypto_provider();
     let cache = RustlsServerTrustCache::new(NonZeroUsize::new(2).unwrap());
     let clone = cache.clone();
     let protocols = [
@@ -83,7 +82,8 @@ fn native_config_cache_is_bounded_and_shared_by_clones() {
             .client_config(key.clone(), || {
                 Ok(NativeClientConfig {
                     config: Arc::new(
-                        ClientConfig::builder()
+                        ClientConfig::builder_with_provider(crate::default_crypto_provider()?)
+                            .with_safe_default_protocol_versions()?
                             .with_root_certificates(RootCertStore::empty())
                             .with_no_client_auth(),
                     ),
@@ -102,12 +102,11 @@ fn native_config_cache_is_bounded_and_shared_by_clones() {
     assert!((1..=2).contains(&cache.configs().entry_count()));
 }
 
-#[cfg(all(unix, feature = "ring"))]
+#[cfg(all(unix, feature = "openssl"))]
 #[test]
 fn cold_default_is_offloaded_and_custom_verification_skips_it() {
     const CHILD: &str = "RAMA_TEST_RUSTLS_COLD_TRUST";
     if let Some(path) = std::env::var_os(CHILD) {
-        crate::ensure_default_crypto_provider();
         let config =
             TlsClientConfig::new().with_cert_verifier(Arc::new(NoServerCertVerifier::new()));
         let cache = RustlsServerTrustCache::default();
@@ -115,11 +114,7 @@ fn cold_default_is_offloaded_and_custom_verification_skips_it() {
             cache.server_verification(config.as_extensions()).unwrap(),
             None
         );
-        #[expect(
-            deprecated,
-            reason = "the ring backend has no post-quantum key exchange"
-        )]
-        let provider = rustls::crypto::ring::default_provider();
+        let provider = rustls_openssl::default_provider();
         RustlsTlsConnectorConfig::from_extensions(config.as_extensions())
             .try_into_client_config_with_provider(Arc::new(provider))
             .unwrap();

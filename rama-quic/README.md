@@ -20,7 +20,7 @@
 [license-mit-url]: https://github.com/plabayo/rama/blob/main/LICENSE-MIT
 [license-apache-badge]: https://img.shields.io/badge/license-APACHE-blue.svg
 [license-apache-url]: https://github.com/plabayo/rama/blob/main/LICENSE-APACHE
-[rust-version-badge]: https://img.shields.io/badge/rustc-1.97+-blue?style=flat-square&logo=rust
+[rust-version-badge]: https://img.shields.io/badge/rustc-1.100+-blue?style=flat-square&logo=rust
 [rust-version-url]: https://rust-lang.org/
 [actions-badge]: https://github.com/plabayo/rama/actions/workflows/CI-status.yml/badge.svg?branch=main
 [actions-url]: https://github.com/plabayo/rama/actions/workflows/CI.yml
@@ -66,8 +66,8 @@ map below says where to shape or turn any of that off.
 
 ### Backends
 
-Pick one crypto backend: `boring` (BoringSSL), `rustls,ring`, or `rustls,aws-lc`.
-`boring` pulls in neither ring, AWS-LC nor the Rustls engine. From the end-user `rama`
+Pick one crypto backend: `boring` (BoringSSL), `rustls-openssl`, or `rustls-aws-lc`.
+`boring` pulls in neither AWS-LC, OpenSSL nor the Rustls engine. From the end-user `rama`
 crate, enable the `quic` feature.
 
 ### Handshake budgets
