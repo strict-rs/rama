@@ -20,7 +20,7 @@ name = "stask"
 path = "src/main.rs"
 
 [dependencies]
-template-stask = { version = "0.6.2", registry = "strict" }
+template-stask = { version = "0.8.2", registry = "strict" }
 
 # Empty on purpose: `stask` takes the workspace lints from the strict stage on.
 [lints]

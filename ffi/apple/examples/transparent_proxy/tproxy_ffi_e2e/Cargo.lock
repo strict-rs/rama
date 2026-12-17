@@ -147,24 +147,23 @@ checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
 
 [[package]]
 name = "aws-lc-fips-sys"
-version = "0.14.4"
+version = "0.14.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b744eed18cd75d814effdf2aba2880f912abe0fe1c327b361341d31aba9a7005"
+checksum = "dfa0ffe01f3c85198921a70db6b77a5f20ad33c7e39199b3e863ecc82f086765"
 dependencies = [
  "bindgen 0.73.2",
  "cc",
  "cmake",
  "dunce",
- "fs_extra",
  "pkg-config",
  "regex",
 ]
 
 [[package]]
 name = "aws-lc-rs"
-version = "1.19.0"
+version = "1.20.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "048006790404103c488e6c5616b3e7e702a71292aadda08e8f7698a9e0d2eb53"
+checksum = "2dbbdc8722ddc7f6da71858a981715a41419aec33c97fee383567cece1b67ba8"
 dependencies = [
  "aws-lc-fips-sys",
  "aws-lc-sys",
@@ -174,15 +173,14 @@ dependencies = [
 
 [[package]]
 name = "aws-lc-sys"
-version = "0.47.0"
+version = "0.48.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8bfbe32ac36b3c428696ce315464181bc4029d689fd58e3f2a4e58c252242f52"
+checksum = "82ec955e13eec806cd038e664fd67b891ed5df90d973b525ce6b61464f0e2563"
 dependencies = [
  "bindgen 0.73.2",
  "cc",
  "cmake",
  "dunce",
- "fs_extra",
  "pkg-config",
 ]
 
@@ -226,7 +224,7 @@ dependencies = [
  "regex",
  "rustc-hash",
  "shlex 2.0.1",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -1107,6 +1105,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "itertools"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de7aab33a5f321dcd218eee5771b2b5fab21fcc09c39b40b7e2adb8fd882bfe8"
+dependencies = [
+ "either",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1821,7 +1828,7 @@ dependencies = [
 
 [[package]]
 name = "rama"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "base64",
@@ -1898,7 +1905,7 @@ dependencies = [
 
 [[package]]
 name = "rama-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "asynk-strim",
@@ -1924,7 +1931,7 @@ dependencies = [
 
 [[package]]
 name = "rama-crypto"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "aws-lc-rs",
@@ -1958,7 +1965,7 @@ dependencies = [
 
 [[package]]
 name = "rama-dns"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -1981,14 +1988,14 @@ dependencies = [
 
 [[package]]
 name = "rama-error"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "tokio",
 ]
 
 [[package]]
 name = "rama-fastcgi"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "memchr",
  "rama-core",
@@ -2001,7 +2008,7 @@ dependencies = [
 
 [[package]]
 name = "rama-grpc"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "arc-swap",
  "base64",
@@ -2027,7 +2034,7 @@ dependencies = [
 
 [[package]]
 name = "rama-grpc-build"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "prettyplease",
  "proc-macro-crate",
@@ -2042,7 +2049,7 @@ dependencies = [
 
 [[package]]
 name = "rama-grpc-macros"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2052,7 +2059,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "async-compression",
@@ -2093,7 +2100,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-backend"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "parking_lot 0.13.0",
  "pin-project-lite",
@@ -2115,7 +2122,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "atomic-waker",
@@ -2141,7 +2148,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-headers"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "base64",
@@ -2159,7 +2166,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-hyperium"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "http",
  "http-body",
@@ -2171,7 +2178,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-macros"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -2181,7 +2188,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-types"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "bytes",
  "fnv",
@@ -2211,7 +2218,7 @@ dependencies = [
 
 [[package]]
 name = "rama-icap"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "itoa",
  "memchr",
@@ -2226,7 +2233,7 @@ dependencies = [
 
 [[package]]
 name = "rama-json"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "fearless_simd",
  "itoa",
@@ -2240,7 +2247,7 @@ dependencies = [
 
 [[package]]
 name = "rama-macros"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -2250,7 +2257,7 @@ dependencies = [
 
 [[package]]
 name = "rama-masque"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -2269,7 +2276,7 @@ dependencies = [
 
 [[package]]
 name = "rama-net"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -2281,7 +2288,7 @@ dependencies = [
  "csv",
  "idna",
  "ipnet",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "itoa",
  "jni",
  "libc",
@@ -2307,7 +2314,7 @@ dependencies = [
 
 [[package]]
 name = "rama-net-apple-networkextension"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "atomic-waker",
  "bindgen 0.73.2",
@@ -2326,7 +2333,7 @@ dependencies = [
 
 [[package]]
 name = "rama-quic"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "fastbloom",
@@ -2355,7 +2362,7 @@ dependencies = [
 
 [[package]]
 name = "rama-quic-proto"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "rama-core",
  "rama-tls",
@@ -2366,7 +2373,7 @@ dependencies = [
 
 [[package]]
 name = "rama-socks5"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "byteorder",
  "rama-core",
@@ -2380,7 +2387,7 @@ dependencies = [
 
 [[package]]
 name = "rama-tcp"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "libc",
  "parking_lot 0.13.0",
@@ -2395,7 +2402,7 @@ dependencies = [
 
 [[package]]
 name = "rama-tls"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -2420,14 +2427,14 @@ dependencies = [
 
 [[package]]
 name = "rama-tls-boring"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
  "base64",
  "brotli",
  "flate2",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "moka",
  "parking_lot 0.13.0",
  "pin-project-lite",
@@ -2446,7 +2453,7 @@ dependencies = [
 
 [[package]]
 name = "rama-tls-rustls"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "moka",
  "pin-project-lite",
@@ -2455,7 +2462,6 @@ dependencies = [
  "rama-net",
  "rama-tls",
  "rama-utils",
- "rcgen",
  "rustls",
  "rustls-webpki",
  "tokio",
@@ -2465,7 +2471,7 @@ dependencies = [
 
 [[package]]
 name = "rama-tower"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "http",
  "http-body",
@@ -2479,7 +2485,7 @@ dependencies = [
 
 [[package]]
 name = "rama-ua"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "chacha20",
@@ -2498,7 +2504,7 @@ dependencies = [
 
 [[package]]
 name = "rama-udp"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "libc",
@@ -2513,7 +2519,7 @@ dependencies = [
 
 [[package]]
 name = "rama-unix"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "libc",
  "pin-project-lite",
@@ -2525,7 +2531,7 @@ dependencies = [
 
 [[package]]
 name = "rama-utils"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "atomic-waker",
  "base64",
@@ -2546,7 +2552,7 @@ dependencies = [
 
 [[package]]
 name = "rama-ws"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "flate2",
  "rama-core",

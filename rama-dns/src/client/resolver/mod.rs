@@ -11,7 +11,7 @@ use rama_net::address::Domain;
 use crate::wire::{Name, Txt};
 
 pub use self::address::{
-    BoxDnsAddressResolver, DnsAddressResolver, DnsAddresssResolverOverwrite,
+    BoxDnsAddressResolver, CandidateError, DnsAddressResolver, DnsAddresssResolverOverwrite,
     HappyEyeballAddressResolver, HappyEyeballAddressResolverExt,
 };
 

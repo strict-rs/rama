@@ -38,6 +38,8 @@ pub(crate) struct Dispatcher<D, Bs: StreamingBody, I, T: Http1Transaction> {
     // there is no client callback) and must be surfaced once the best-effort
     // shutdown has been driven.
     pending_err: Option<crate::Error>,
+    // The callback can own the original error before shutdown fails.
+    shutdown_origin: Option<crate::Error>,
     // Shutdown completed or was abandoned after a write timeout; never retry it.
     shut_down: bool,
     linger: Linger,
@@ -82,7 +84,7 @@ const DISCARD_READS_PER_POLL: usize = 16;
 
 pub(crate) trait Dispatch {
     type PollItem;
-    type PollBody;
+    type PollBody: StreamingBody;
     type PollError;
     type RecvItem;
     fn poll_msg(
@@ -93,6 +95,8 @@ pub(crate) trait Dispatch {
     -> crate::Result<()>;
     fn poll_ready(&mut self, cx: &mut Context<'_>) -> Poll<Result<(), ()>>;
     fn should_poll(&self) -> bool;
+    fn body_error(&mut self, cause: <Self::PollBody as StreamingBody>::Error) -> crate::Error;
+    fn flushed(&mut self) {}
     /// Stops taking messages, settling those still on their way in.
     fn poll_close(&mut self, cx: &mut Context<'_>) -> Poll<()>;
 }
@@ -127,7 +131,7 @@ where
     D::PollError: Into<BoxError>,
     I: AsyncRead + AsyncWrite + Unpin + ExtensionsRef,
     T: Http1Transaction + Unpin,
-    Bs: StreamingBody<Data: Send + 'static, Error: Into<BoxError>> + Send + 'static + Unpin,
+    Bs: StreamingBody<Data: Send + 'static> + Send + 'static + Unpin,
 {
     pub(crate) fn new(dispatch: D, conn: Conn<I, Bs::Data, T>) -> Self {
         Self {
@@ -138,12 +142,26 @@ where
             is_closing: false,
             shutting_down: false,
             pending_err: None,
+            shutdown_origin: None,
             shut_down: false,
             linger: Linger::NotStarted,
             request_body_drain: None,
             draining_request: None,
             pending_head: None,
         }
+    }
+
+    pub(crate) fn dispatch_mut(&mut self) -> &mut D {
+        &mut self.dispatch
+    }
+
+    pub(crate) fn dispatch(&self) -> &D {
+        &self.dispatch
+    }
+
+    /// Release a producer that was still active at the end of an owned exchange.
+    pub(crate) fn cancel_upload(&mut self) -> bool {
+        self.body_rx.take().is_some()
     }
 
     pub(crate) fn set_request_body_drain(
@@ -284,10 +302,14 @@ where
                 Ok(upgrade @ Dispatched::Upgrade(_)) => return Poll::Ready(Ok(upgrade)),
                 Ok(Dispatched::Shutdown) => (),
                 Err(e) => {
+                    let e = match self.conn.take_error() {
+                        Err(previous) => e.after(previous),
+                        Ok(()) => e,
+                    };
                     // Be sure to alert a streaming body of the failure with a
                     // more specific error than the drop guard would provide.
                     if let Some(mut body) = self.body_tx.take() {
-                        body.send_error(crate::Error::new_body("connection error"));
+                        body.send_error(crate::Error::new_body(e.clone()));
                     }
                     // Only a rejected request leaves a response worth
                     // protecting while the client may still be sending: the
@@ -303,7 +325,8 @@ where
                     // the error back; either way we still drive a best-effort
                     // shutdown below before surfacing any residual error,
                     // rather than returning early as the old code did.
-                    self.pending_err = self.dispatch.recv_msg(Err(e)).err();
+                    self.pending_err = self.dispatch.recv_msg(Err(e.clone())).err();
+                    self.shutdown_origin = Some(e);
                 }
             }
             self.shutting_down = true;
@@ -319,9 +342,12 @@ where
         // intrinsically.
         if should_shutdown {
             if !self.shut_down {
-                // result ignored: the transport may already be broken, and
-                // `conn::poll_shutdown` logs any IO error itself.
-                _ = ready!(self.conn.poll_shutdown(cx));
+                if let Err(cause) = ready!(self.conn.poll_shutdown(cx)) {
+                    self.pending_err = Some(match self.shutdown_origin.take() {
+                        Some(original) => original.finalized(cause),
+                        None => crate::Error::new_shutdown(cause),
+                    });
+                }
                 self.shut_down = true;
             }
             // Phase 3: lingering close, see `Linger`.
@@ -378,7 +404,12 @@ where
                     }
                     let shutdown = ready!(shutdown);
                     self.shut_down = true;
-                    shutdown.map_err(crate::Error::new_shutdown)?;
+                    if let Err(cause) = shutdown {
+                        return Poll::Ready(Err(match self.conn.take_error() {
+                            Err(original) => original.finalized(cause),
+                            Ok(()) => crate::Error::new_shutdown(cause),
+                        }));
+                    }
                 }
             }
             if should_shutdown {
@@ -769,7 +800,7 @@ where
                     if let Some(item) = item {
                         let frame = item.map_err(|e| {
                             *clear_body = true;
-                            crate::Error::new_user_body(e)
+                            self.dispatch.body_error(e)
                         })?;
 
                         if frame.is_data() {
@@ -815,13 +846,17 @@ where
     }
 
     fn poll_flush(&mut self, cx: &mut Context<'_>) -> Poll<crate::Result<()>> {
-        self.conn.poll_flush(cx).map_err(|err| {
+        let flushed = self.conn.poll_flush(cx).map_err(|err| {
             debug!("error writing: {}", err);
             crate::Error::new_body_write(err)
-        })
+        });
+        if matches!(flushed, Poll::Ready(Ok(()))) && self.body_rx.is_none() {
+            self.dispatch.flushed();
+        }
+        flushed
     }
 
-    fn close(&mut self) {
+    pub(crate) fn close(&mut self) {
         self.is_closing = true;
         self.conn.close_read();
         self.conn.close_write();
@@ -864,7 +899,7 @@ where
     D::PollError: Into<BoxError>,
     I: AsyncRead + AsyncWrite + Unpin + ExtensionsRef,
     T: Http1Transaction + Unpin,
-    Bs: StreamingBody<Data: Send + 'static, Error: Into<BoxError>> + Send + 'static + Unpin,
+    Bs: StreamingBody<Data: Send + 'static> + Send + 'static + Unpin,
 {
     type Output = crate::Result<Dispatched>;
 
@@ -968,6 +1003,10 @@ where
     type PollError = Infallible;
     type RecvItem = RequestHead;
 
+    fn body_error(&mut self, cause: BoxError) -> crate::Error {
+        crate::Error::new_user_body(cause)
+    }
+
     fn poll_msg(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -1032,6 +1071,17 @@ where
 
 use std::convert::Infallible;
 
+pub(crate) fn request_head<B>(request: Request<B>) -> (RequestHead, B) {
+    let (parts, body) = request.into_parts();
+    let head = RequestHead {
+        version: parts.version,
+        subject: crate::proto::RequestLine(parts.method, parts.uri),
+        headers: parts.headers,
+        extensions: parts.extensions,
+    };
+    (head, body)
+}
+
 impl<B> Client<B> {
     pub(crate) fn new(rx: ClientRx<B>) -> Self {
         Self {
@@ -1051,6 +1101,10 @@ where
     type PollError = Infallible;
     type RecvItem = crate::proto::ResponseHead;
 
+    fn body_error(&mut self, cause: B::Error) -> crate::Error {
+        crate::Error::new_user_body(cause)
+    }
+
     fn poll_msg(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -1066,15 +1120,8 @@ where
                         Poll::Ready(None)
                     }
                     Poll::Pending => {
-                        let (parts, body) = req.into_parts();
-                        let head = RequestHead {
-                            version: parts.version,
-                            subject: crate::proto::RequestLine(parts.method, parts.uri),
-                            headers: parts.headers,
-                            extensions: parts.extensions,
-                        };
                         this.callback = Some(cb);
-                        Poll::Ready(Some(Ok((head, body))))
+                        Poll::Ready(Some(Ok(request_head(req))))
                     }
                 }
             }
@@ -1468,7 +1515,8 @@ mod tests {
     // a TLS stream emits close_notify) instead of dropping it mid-flight.
     #[cfg(not(miri))]
     #[tokio::test]
-    async fn server_drives_shutdown_on_dispatch_error() {
+    async fn server_drives_shutdown_on_dispatch_error()
+    -> Result<(), (bool, bool, crate::Result<()>)> {
         use crate::proto::h1::ServerTransaction;
         use rama_core::service::service_fn;
         use std::convert::Infallible;
@@ -1483,6 +1531,7 @@ mod tests {
             // a valid request on the first read, then a hard error on the next.
             request: Option<&'static [u8]>,
             shutdown_called: Arc<AtomicBool>,
+            fail_shutdown: bool,
         }
 
         impl AsyncRead for RecordIo {
@@ -1516,33 +1565,43 @@ mod tests {
             }
             fn poll_shutdown(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<io::Result<()>> {
                 self.shutdown_called.store(true, Ordering::SeqCst);
-                Poll::Ready(Ok(()))
+                Poll::Ready(if self.fail_shutdown {
+                    Err(io::ErrorKind::BrokenPipe.into())
+                } else {
+                    Ok(())
+                })
             }
         }
 
-        let shutdown_called = Arc::new(AtomicBool::new(false));
-        let io = RecordIo {
-            request: Some(b"GET / HTTP/1.1\r\nhost: a\r\n\r\n"),
-            shutdown_called: shutdown_called.clone(),
-        };
-        let io = ServiceInput::new(io);
-
-        let service = service_fn(|_req: Request<IncomingBody>| async move {
-            Ok::<_, Infallible>(Response::new(Body::empty()))
-        });
-
-        let conn = Conn::<_, rama_core::bytes::Bytes, ServerTransaction>::new(io);
-        let dispatcher = Dispatcher::new(Server::new(service), conn);
-
-        let result = dispatcher.await;
-
-        assert!(
-            result.is_err(),
-            "an errored connection should surface its error"
-        );
-        assert!(
-            shutdown_called.load(Ordering::SeqCst),
-            "poll_shutdown must be driven on the dispatch error path (regression #1014)"
-        );
+        for fail_shutdown in [false, true] {
+            let shutdown_called = Arc::new(AtomicBool::new(false));
+            let io = ServiceInput::new(RecordIo {
+                request: Some(b"GET / HTTP/1.1\r\nhost: a\r\n\r\n"),
+                shutdown_called: shutdown_called.clone(),
+                fail_shutdown,
+            });
+            let service = service_fn(|_req: Request<IncomingBody>| async move {
+                Ok::<_, Infallible>(Response::new(Body::empty()))
+            });
+            let conn = Conn::<_, Bytes, ServerTransaction>::new(io);
+            let result = Dispatcher::new(Server::new(service), conn).await.map(drop);
+            let shutdown = shutdown_called.load(Ordering::SeqCst);
+            let cause = result.as_ref().err().and_then(crate::Error::cause_ref);
+            let original = match (fail_shutdown, cause) {
+                (true, Some(crate::Cause::Finalization { original, cause }))
+                    if cause.kind() == io::ErrorKind::BrokenPipe =>
+                {
+                    original.cause_ref()
+                }
+                (false, cause) => cause,
+                _ => None,
+            };
+            if !shutdown
+                || !matches!(original, Some(crate::Cause::Io(error)) if error.kind() == io::ErrorKind::Other)
+            {
+                return Err((fail_shutdown, shutdown, result));
+            }
+        }
+        Ok(())
     }
 }

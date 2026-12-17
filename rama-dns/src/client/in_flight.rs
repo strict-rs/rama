@@ -1,25 +1,22 @@
 use std::{
-    any::{Any, TypeId},
     fmt,
     hash::Hash,
-    mem::take,
     num::NonZero,
     panic::{AssertUnwindSafe, catch_unwind},
-    pin::{Pin, pin},
+    pin::Pin,
     sync::{
         Arc, OnceLock,
         atomic::{AtomicUsize, Ordering},
     },
-    task::{Context, Poll, Waker, ready},
+    task::{Context, Poll, Waker},
     time::Duration,
 };
 
 use ahash::{HashMap, RandomState};
 use parking_lot::Mutex;
-use pin_project_lite::pin_project;
 use rama_core::{
     error::{ArcError, BoxError, BoxErrorExt as _},
-    futures::{Stream, StreamExt as _, async_stream::stream_fn},
+    futures::{Stream, async_stream::stream_fn},
     rt,
     telemetry::tracing::{self, Instrument as _},
 };
@@ -30,23 +27,34 @@ use tokio::{
     task::AbortHandle,
     time::error::Elapsed,
 };
+#[cfg(any(test, windows, target_vendor = "apple"))]
+use {
+    pin_project_lite::pin_project,
+    rama_core::futures::StreamExt as _,
+    std::{mem::take, pin::pin, task::ready},
+};
 
 use super::limit::DnsTimeoutError;
 
 /// A run lives on the runtime that started it, which only that runtime's
 /// callers can count on to drive it.
-type Slot<K> = (K, TypeId, Option<runtime::Id>);
-type Map<K> = HashMap<Slot<K>, Arc<dyn Any + Send + Sync>>;
-type Flights<K> = Arc<Shards<K>>;
+type Slot<K> = (K, Option<runtime::Id>);
+
+#[cfg(any(target_os = "linux", windows, target_vendor = "apple"))]
+mod records;
+#[cfg(any(target_os = "linux", windows, target_vendor = "apple"))]
+pub(crate) use records::{Record, RecordFlights};
+type Map<K, V> = HashMap<Slot<K>, Arc<Flight<V>>>;
+type Flights<K, V> = Arc<Shards<K, V>>;
 
 /// The runs by key, spread over locks so unrelated keys rarely contend.
-struct Shards<K> {
+struct Shards<K, V> {
     hasher: RandomState,
     /// A power of two: contention comes from threads, not from keys.
-    maps: Box<[Mutex<Map<K>>]>,
+    maps: Box<[Mutex<Map<K, V>>]>,
 }
 
-impl<K> Shards<K> {
+impl<K, V> Shards<K, V> {
     fn new() -> Self {
         let threads = std::thread::available_parallelism().map_or(4, NonZero::get);
         let shards = (threads * 4).next_power_of_two().clamp(8, 1024);
@@ -61,7 +69,7 @@ impl<K> Shards<K> {
     }
 }
 
-impl<K: Hash> Shards<K> {
+impl<K: Hash, V> Shards<K, V> {
     fn shard(&self, slot: &Slot<K>) -> usize {
         // the mask keeps it below the shard count, so the cast cannot truncate
         (self.hasher.hash_one(slot) & (self.maps.len() as u64 - 1)) as usize
@@ -83,18 +91,18 @@ pub(crate) enum Abandoned {
 ///
 /// The run is its own task, so no single caller's cancellation cancels it.
 /// Nothing is kept once it is done.
-pub(crate) struct InFlight<K> {
-    flights: Flights<K>,
+pub(crate) struct InFlight<K, V> {
+    flights: Flights<K, V>,
     abandoned: Abandoned,
 }
 
-impl<K> Default for InFlight<K> {
+impl<K, V> Default for InFlight<K, V> {
     fn default() -> Self {
         Self::new(Abandoned::default())
     }
 }
 
-impl<K> Clone for InFlight<K> {
+impl<K, V> Clone for InFlight<K, V> {
     fn clone(&self) -> Self {
         Self {
             flights: self.flights.clone(),
@@ -103,7 +111,7 @@ impl<K> Clone for InFlight<K> {
     }
 }
 
-impl<K> fmt::Debug for InFlight<K> {
+impl<K, V> fmt::Debug for InFlight<K, V> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("InFlight")
             .field("running", &self.flights.len())
@@ -112,7 +120,7 @@ impl<K> fmt::Debug for InFlight<K> {
 }
 
 #[cfg(test)]
-impl<K> InFlight<K> {
+impl<K, V> InFlight<K, V> {
     /// Keys with a run in progress.
     pub(crate) fn running(&self) -> usize {
         self.flights.len()
@@ -137,7 +145,7 @@ impl<K> InFlight<K> {
 
 /// One run and everyone waiting on it, in a single allocation.
 struct Flight<V> {
-    answer: OnceLock<Result<Arc<V>, ArcError>>,
+    answer: OnceLock<Result<Arc<V>, FlightError>>,
     /// Callers waiting for the answer; `None` once the run ended, with or
     /// without one.
     wakers: Mutex<Option<Wakers>>,
@@ -164,7 +172,7 @@ impl<V> Flight<V> {
         }
     }
 
-    fn end(&self, answer: Option<Result<Arc<V>, ArcError>>) {
+    fn end(&self, answer: Option<Result<Arc<V>, FlightError>>) {
         if let Some(answer) = answer {
             _ = self.answer.set(answer);
         }
@@ -210,7 +218,7 @@ struct Answer<'a, V> {
 }
 
 impl<V> Future for Answer<'_, V> {
-    type Output = Option<Result<Arc<V>, ArcError>>;
+    type Output = Option<Result<Arc<V>, FlightError>>;
 
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let flight = self.flight;
@@ -265,7 +273,32 @@ enum Joined<V> {
     Started(Waiting<V>),
 }
 
-impl<K> InFlight<K> {
+/// Failures of the shared lookup itself, independent of backend record errors.
+#[derive(Debug, Clone, Copy)]
+pub(crate) enum FlightError {
+    Timeout(DnsTimeoutError),
+    Ended,
+}
+
+impl fmt::Display for FlightError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Timeout(timeout) => timeout.fmt(f),
+            Self::Ended => f.write_str("dns lookup ended without an answer"),
+        }
+    }
+}
+
+impl std::error::Error for FlightError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Timeout(timeout) => Some(timeout),
+            Self::Ended => None,
+        }
+    }
+}
+
+impl<K, V> InFlight<K, V> {
     pub(crate) fn new(abandoned: Abandoned) -> Self {
         Self {
             flights: Arc::new(Shards::new()),
@@ -274,30 +307,29 @@ impl<K> InFlight<K> {
     }
 }
 
-impl<K: Hash + Eq + Clone + Send + Sync + 'static> InFlight<K> {
+impl<K: Hash + Eq + Clone + Send + Sync + 'static, V: Send + Sync + 'static> InFlight<K, V> {
     /// Join the run for `key`, or start one with `lookup`.
     ///
     /// `max_duration` is the longest the lookup may legitimately take: a
     /// caller waits at most a quarter longer, and a run is abandoned after
     /// three times it, a safety net for a backend ignoring its own deadline.
-    pub(crate) async fn run<V, F>(
+    pub(crate) async fn run<F>(
         &self,
         key: K,
         max_duration: Duration,
         lookup: impl FnOnce() -> F,
-    ) -> Result<Arc<V>, ArcError>
+    ) -> Result<Arc<V>, FlightError>
     where
-        V: Send + Sync + 'static,
         F: Future<Output = V> + Send + 'static,
     {
         let runtime = Handle::try_current().ok().map(|runtime| runtime.id());
-        let slot = (key, TypeId::of::<V>(), runtime);
+        let slot = (key, runtime);
         let shard = self.flights.shard(&slot);
         let wait = max_duration.saturating_add(max_duration / 4);
         let shared = async {
             let mut lookup = Some(lookup);
             loop {
-                match self.join::<V>(&slot, shard) {
+                match self.join(&slot, shard) {
                     Joined::Running(waiting) => {
                         if let Some(answer) = waiting.flight.answer().await {
                             return answer;
@@ -307,26 +339,26 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> InFlight<K> {
                     }
                     Joined::Started(waiting) => {
                         let Some(lookup) = lookup.take() else {
-                            return Err(ArcError::from_static_str(
-                                "dns lookup ended without an answer",
-                            ));
+                            return Err(FlightError::Ended);
                         };
                         self.start(slot, shard, max_duration, &waiting.flight, lookup);
-                        return waiting.flight.answer().await.unwrap_or_else(|| {
-                            Err(ArcError::from_static_str(
-                                "dns lookup ended without an answer",
-                            ))
-                        });
+                        return waiting
+                            .flight
+                            .answer()
+                            .await
+                            .unwrap_or(Err(FlightError::Ended));
                     }
                 }
             }
         };
         tokio::time::timeout(wait, shared)
             .await
-            .unwrap_or_else(|_elapsed| Err(ArcError::new(DnsTimeoutError::new(max_duration))))
+            .unwrap_or_else(|_elapsed| {
+                Err(FlightError::Timeout(DnsTimeoutError::new(max_duration)))
+            })
     }
 
-    fn join<V: Send + Sync + 'static>(&self, slot: &Slot<K>, shard: usize) -> Joined<V> {
+    fn join(&self, slot: &Slot<K>, shard: usize) -> Joined<V> {
         let map = &self.flights.maps[shard];
         if let Some(waiting) = self.join_running(&map.lock(), slot) {
             return Joined::Running(waiting);
@@ -341,25 +373,21 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> InFlight<K> {
         Joined::Started(self.waiting(flight))
     }
 
-    fn join_running<V: Send + Sync + 'static>(
-        &self,
-        flights: &Map<K>,
-        slot: &Slot<K>,
-    ) -> Option<Waiting<V>> {
-        let flight = flights.get(slot)?.clone().downcast::<Flight<V>>().ok()?;
+    fn join_running(&self, flights: &Map<K, V>, slot: &Slot<K>) -> Option<Waiting<V>> {
+        let flight = flights.get(slot)?.clone();
         // counted under the lock, so a leaving waiter never misses us
         flight.waiters.fetch_add(1, Ordering::AcqRel);
         Some(self.waiting(flight))
     }
 
-    fn waiting<V>(&self, flight: Arc<Flight<V>>) -> Waiting<V> {
+    fn waiting(&self, flight: Arc<Flight<V>>) -> Waiting<V> {
         Waiting {
             flight,
             abandoned: self.abandoned,
         }
     }
 
-    fn start<V, F>(
+    fn start<F>(
         &self,
         slot: Slot<K>,
         shard: usize,
@@ -367,7 +395,6 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> InFlight<K> {
         flight: &Arc<Flight<V>>,
         lookup: impl FnOnce() -> F,
     ) where
-        V: Send + Sync + 'static,
         F: Future<Output = V> + Send + 'static,
     {
         // outside the map lock: dropping it (a panic, a closed runtime) re-locks
@@ -398,27 +425,27 @@ impl<K: Hash + Eq + Clone + Send + Sync + 'static> InFlight<K> {
     }
 }
 
-fn answer_of<V>(answer: Result<V, Elapsed>, max_duration: Duration) -> Result<Arc<V>, ArcError> {
+fn answer_of<V>(answer: Result<V, Elapsed>, max_duration: Duration) -> Result<Arc<V>, FlightError> {
     answer.map(Arc::new).map_err(|_elapsed| {
         tracing::debug!(
             ?max_duration,
             "dns lookup abandoned: backend ignored its deadline"
         );
-        ArcError::new(DnsTimeoutError::new(max_duration))
+        FlightError::Timeout(DnsTimeoutError::new(max_duration))
     })
 }
 
 /// Frees the key when its run ends, however it ends, before its callers
 /// learn the outcome.
 struct Release<K: Hash + Eq, V> {
-    flights: Flights<K>,
+    flights: Flights<K, V>,
     slot: Slot<K>,
     shard: usize,
     flight: Option<Arc<Flight<V>>>,
 }
 
 impl<K: Hash + Eq, V> Release<K, V> {
-    fn finish(mut self, answer: Result<Arc<V>, ArcError>) {
+    fn finish(mut self, answer: Result<Arc<V>, FlightError>) {
         let flight = self.flight.take();
         drop(self);
         if let Some(flight) = flight {
@@ -462,6 +489,7 @@ impl<T> Outcome<T> {
     }
 
     /// Drain `stream` up to and including its first error.
+    #[cfg(any(test, windows, target_vendor = "apple"))]
     pub(crate) fn collect<S>(stream: S) -> Collect<S, T>
     where
         S: Stream<Item = Result<T, BoxError>>,
@@ -473,6 +501,7 @@ impl<T> Outcome<T> {
     }
 }
 
+#[cfg(any(test, windows, target_vendor = "apple"))]
 pin_project! {
     /// The future of [`Outcome::collect`]: it stores its stream once, where
     /// an `async fn` would hold it twice.
@@ -483,6 +512,7 @@ pin_project! {
     }
 }
 
+#[cfg(any(test, windows, target_vendor = "apple"))]
 impl<S, T> Future for Collect<S, T>
 where
     S: Stream<Item = Result<T, BoxError>>,
@@ -503,7 +533,7 @@ where
 
 /// Replay a shared outcome to one caller.
 pub(crate) fn outcome_stream<T>(
-    outcome: Result<Arc<Outcome<T>>, ArcError>,
+    outcome: Result<Arc<Outcome<T>>, FlightError>,
 ) -> impl Stream<Item = Result<T, BoxError>> + Send
 where
     T: Clone + Send + Sync + 'static,
@@ -517,7 +547,8 @@ where
                 yielder.yield_item(Err(replay(err))).await;
             }
         }
-        Err(err) => yielder.yield_item(Err(replay(&err))).await,
+        Err(FlightError::Timeout(timeout)) => yielder.yield_item(Err(timeout.into())).await,
+        Err(error) => yielder.yield_item(Err(error.into())).await,
     })
 }
 
@@ -540,8 +571,9 @@ pub(crate) fn leading_dot_refusal(domain: &Domain) -> Option<BoxError> {
 }
 
 /// Run a streaming `lookup` once for all concurrent callers of `key`.
+#[cfg(any(test, windows, target_vendor = "apple"))]
 pub(crate) fn coalesced_stream<K, T, S>(
-    in_flight: InFlight<K>,
+    in_flight: InFlight<K, Outcome<T>>,
     key: K,
     timeout: Duration,
     lookup: impl FnOnce() -> S + Send + 'static,
@@ -616,6 +648,7 @@ mod tests {
     #[tokio::test]
     async fn keys_and_value_types_do_not_share() {
         let in_flight = InFlight::default();
+        let other_type = InFlight::default();
         let starts = Arc::new(AtomicUsize::new(0));
         let gate = Arc::new(Notify::new());
 
@@ -623,7 +656,7 @@ mod tests {
             tokio::join!(
                 in_flight.run("a", TIMEOUT, || gated(&starts, &gate, 1)),
                 in_flight.run("b", TIMEOUT, || gated(&starts, &gate, 2)),
-                in_flight.run("a", TIMEOUT, || {
+                other_type.run("a", TIMEOUT, || {
                     starts.fetch_add(1, Ordering::SeqCst);
                     async { "other type" }
                 }),
@@ -703,7 +736,7 @@ mod tests {
 
     #[tokio::test]
     async fn callers_that_leave_free_their_waker_slots() {
-        let in_flight = InFlight::<&str>::default();
+        let in_flight = InFlight::<&str, usize>::default();
         let mut staying = pin!(in_flight.run("key", TIMEOUT, std::future::pending::<usize>));
         assert!(staying.as_mut().now_or_never().is_none());
 
@@ -715,9 +748,8 @@ mod tests {
 
         let flights = in_flight.flights.maps.iter().find_map(|map| {
             map.lock()
-                .get(&("key", TypeId::of::<usize>(), Some(Handle::current().id())))
+                .get(&("key", Some(Handle::current().id())))
                 .cloned()
-                .and_then(|flight| flight.downcast::<Flight<usize>>().ok())
         });
         let flight = flights.expect("the pending run");
         let slots = flight
@@ -888,7 +920,7 @@ mod tests {
 
     #[tokio::test]
     async fn panicking_run_fails_its_callers_and_frees_the_key() {
-        let in_flight = InFlight::<&str>::default();
+        let in_flight = InFlight::<&str, ()>::default();
 
         let result = in_flight
             .run("key", TIMEOUT, || async { panic!("backend bug") })
@@ -900,7 +932,7 @@ mod tests {
 
     #[tokio::test]
     async fn run_panicking_after_its_first_poll_fails_its_callers() {
-        let in_flight = InFlight::<&str>::default();
+        let in_flight = InFlight::<&str, ()>::default();
 
         let result = in_flight
             .run("key", TIMEOUT, || async {
@@ -915,7 +947,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn late_joiner_of_an_abandoned_run_sees_a_timeout() {
-        let in_flight = InFlight::<&str>::default();
+        let in_flight = InFlight::<&str, usize>::default();
         let budget = Duration::from_secs(1);
 
         let first = in_flight.run("key", budget, std::future::pending::<usize>);
@@ -930,9 +962,10 @@ mod tests {
 
         for result in [first, late] {
             let err = result.expect_err("a stuck run fails its callers");
-            let timeout = err
-                .downcast_ref::<DnsTimeoutError>()
-                .map(DnsTimeoutError::timeout);
+            let timeout = match err {
+                FlightError::Timeout(timeout) => Some(timeout.timeout()),
+                FlightError::Ended => None,
+            };
             assert_eq!(timeout, Some(budget), "{err}");
         }
     }
@@ -961,7 +994,7 @@ mod tests {
 
     #[tokio::test(start_paused = true)]
     async fn stuck_run_is_abandoned_after_its_bound() {
-        let in_flight = InFlight::<&str>::default();
+        let in_flight = InFlight::<&str, usize>::default();
 
         let result = in_flight
             .run("key", Duration::from_secs(1), std::future::pending::<usize>)
@@ -979,8 +1012,8 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn joiner_waits_no_longer_than_its_own_bound() {
-        let in_flight = InFlight::<&str>::default();
+    async fn joiner_waits_no_longer_than_its_own_bound() -> Result<(), FlightError> {
+        let in_flight = InFlight::<&str, usize>::default();
         let starts = Arc::new(AtomicUsize::new(0));
         let gate = Arc::new(Notify::new());
 
@@ -1003,21 +1036,18 @@ mod tests {
 
         assert_eq!(*patient.unwrap(), 1);
         let err = hasty.expect_err("the hasty caller times out on its own");
-        let timeout = err
-            .downcast_ref::<DnsTimeoutError>()
-            .expect("a typed timeout");
-        assert_eq!(
-            timeout.timeout(),
-            Duration::from_millis(100),
-            "its own budget"
-        );
+        if !matches!(err, FlightError::Timeout(timeout) if timeout.timeout() == Duration::from_millis(100))
+        {
+            return Err(err);
+        }
         assert!(waited <= Duration::from_millis(125), "waited {waited:?}");
         assert_eq!(starts.load(Ordering::SeqCst), 1);
+        Ok(())
     }
 
     #[tokio::test]
     async fn panicking_lookup_constructor_frees_the_key() {
-        let in_flight = InFlight::<&str>::default();
+        let in_flight = InFlight::<&str, usize>::default();
 
         let result = std::panic::AssertUnwindSafe(in_flight.run(
             "key",
@@ -1046,7 +1076,7 @@ mod tests {
             let handle = runtime.handle().clone();
             drop(runtime);
 
-            let in_flight = InFlight::<&str>::default();
+            let in_flight = InFlight::<&str, usize>::default();
             let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 handle.block_on(in_flight.run("key", TIMEOUT, || std::future::ready(1_usize)))
             }));
@@ -1061,7 +1091,7 @@ mod tests {
 
     #[test]
     fn runs_are_shared_only_within_their_runtime() {
-        let in_flight = InFlight::<&str>::new(Abandoned::Finish);
+        let in_flight = InFlight::<&str, usize>::new(Abandoned::Finish);
         let runtime = || {
             tokio::runtime::Builder::new_current_thread()
                 .enable_all()

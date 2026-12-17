@@ -81,7 +81,7 @@ pub(crate) enum Dispatched {
 }
 
 impl MessageHead<StatusCode> {
-    fn into_response<B>(self, body: B) -> Response<B> {
+    pub(crate) fn into_response<B>(self, body: B) -> Response<B> {
         let mut res = Response::new(body);
         *res.status_mut() = self.subject;
         *res.headers_mut() = self.headers;

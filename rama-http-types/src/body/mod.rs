@@ -40,7 +40,10 @@ mod ext;
 pub use ext::BodyExtractExt;
 
 #[doc(inline)]
-pub use util::{CollectError, CollectErrorKind, CollectOptions};
+pub use util::{
+    BodyCollection, CollectError, CollectErrorKind, CollectOptions, CollectionFailure,
+    CollectionIssue,
+};
 
 pub mod sse;
 

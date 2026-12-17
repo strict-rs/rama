@@ -3,9 +3,7 @@ use std::pin::Pin;
 use std::task::{Context, Poll};
 use std::time::Duration;
 
-use bytes::{Buf, Bytes};
-use futures_core::ready;
-use pin_project_lite::pin_project;
+use bytes::Bytes;
 use rama_core::error::BoxError;
 use rama_utils::macros::generate_set_and_with;
 
@@ -79,35 +77,176 @@ impl CollectOptions {
     }
 }
 
-pin_project! {
-    /// Future returned by [`BodyExt::collect_with`].
-    ///
-    /// Resolves to the [`Collected`] body on success, or a [`CollectError`]
-    /// carrying the read bytes plus (for size/time stops) the forwardable
-    /// remainder.
-    ///
-    /// [`BodyExt::collect_with`]: crate::body::http_body_util::BodyExt::collect_with
-    pub struct CollectWith<B> {
-        collected: Option<Collected<Bytes>>,
-        read_len: usize,
-        max_size: Option<usize>,
-        timeout: Option<Duration>,
-        body: Option<B>,
-        #[pin]
-        sleep: Option<tokio::time::Sleep>,
+/// The condition that stopped a collection. Stream failures retain the body's error type.
+#[derive(Debug)]
+pub enum CollectionIssue<E> {
+    /// A frame crossed the configured byte budget.
+    Limit { limit: usize },
+    /// The original collection deadline elapsed.
+    TimedOut { after: Duration },
+    /// The producer failed after yielding zero or more frames.
+    Stream(E),
+    /// The owner already observed a terminal outcome.
+    Finished,
+}
+
+impl<E: std::fmt::Display> std::fmt::Display for CollectionIssue<E> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Limit { limit } => write!(f, "body exceeds {limit} bytes"),
+            Self::TimedOut { after } => write!(f, "collection timed out after {after:?}"),
+            Self::Stream(error) => error.fmt(f),
+            Self::Finished => f.write_str("collection already finished"),
+        }
     }
 }
 
+impl<E: std::error::Error + 'static> std::error::Error for CollectionIssue<E> {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        if let Self::Stream(error) = self {
+            Some(error)
+        } else {
+            None
+        }
+    }
+}
+
+/// An owned collection. Canceling a borrowed wait leaves the prefix, trailers,
+/// original deadline, and unread stream with the owner.
+#[derive(Debug)]
+pub struct BodyCollection<B> {
+    body: Pin<Box<B>>,
+    collected: Collected<Bytes>,
+    overflow: Option<Bytes>,
+    received: usize,
+    limit: Option<usize>,
+    deadline: Option<(Duration, Pin<Box<tokio::time::Sleep>>)>,
+    finished: bool,
+}
+
+/// A stopped operation and the reason the caller stopped waiting.
+#[derive(Debug)]
+pub struct CollectionFailure<B, E> {
+    /// Native stream failure, configured bound, or caller-supplied cancellation reason.
+    pub cause: E,
+    /// All frames and the stream at the point of interruption.
+    pub progress: BodyCollection<B>,
+}
+
+impl<B> BodyCollection<B> {
+    /// Collect at most `limit` data bytes.
+    pub fn new(body: B, limit: usize) -> Self {
+        Self::with_options(body, CollectOptions::new().with_max_size(limit))
+    }
+
+    /// Start one collection budget, shared across every subsequent wait.
+    pub fn with_options(body: B, options: CollectOptions) -> Self {
+        Self {
+            body: Box::pin(body),
+            collected: Collected::default(),
+            overflow: None,
+            received: 0,
+            limit: options.max_size,
+            deadline: options
+                .timeout
+                .map(|after| (after, Box::pin(tokio::time::sleep(after)))),
+            finished: false,
+        }
+    }
+
+    /// Accepted bytes, including the prefix of a split frame.
+    pub const fn received(&self) -> usize {
+        self.received
+    }
+
+    /// Keep the caller's reason alongside the interrupted operation.
+    pub fn cancel<E>(self, cause: E) -> CollectionFailure<B, E> {
+        CollectionFailure {
+            cause,
+            progress: self,
+        }
+    }
+
+    /// Recover the accepted frames, overflow, and remaining producer in wire order.
+    /// After a stream failure the producer is terminal and cannot be replayed.
+    pub fn into_parts(self) -> (Collected<Bytes>, Option<Frame<Bytes>>, Pin<Box<B>>) {
+        (self.collected, self.overflow.map(Frame::data), self.body)
+    }
+}
+
+impl<B: StreamingBody<Data = Bytes>> BodyCollection<B> {
+    /// Wait for completion while retaining ownership on cancellation.
+    ///
+    /// # Errors
+    /// Returns the configured stopping condition or the native stream error.
+    pub async fn collect(&mut self) -> Result<Collected<Bytes>, CollectionIssue<B::Error>> {
+        std::future::poll_fn(|cx| self.poll_collect(cx)).await
+    }
+
+    /// Consume the operation and return progress with any failure.
+    ///
+    /// # Errors
+    /// Returns a stopped collection when the stream fails or exceeds a bound.
+    pub async fn finish(
+        mut self,
+    ) -> Result<Collected<Bytes>, CollectionFailure<B, CollectionIssue<B::Error>>> {
+        self.collect().await.map_err(|cause| self.cancel(cause))
+    }
+
+    fn poll_collect(
+        &mut self,
+        cx: &mut Context<'_>,
+    ) -> Poll<Result<Collected<Bytes>, CollectionIssue<B::Error>>> {
+        if self.finished {
+            return Poll::Ready(Err(CollectionIssue::Finished));
+        }
+        // A continuously ready stream, even one of empty frames, must yield to cancellation.
+        for _ in 0..16 {
+            if let Some((after, sleep)) = &mut self.deadline
+                && sleep.as_mut().poll(cx).is_ready()
+            {
+                self.finished = true;
+                return Poll::Ready(Err(CollectionIssue::TimedOut { after: *after }));
+            }
+            match std::task::ready!(self.body.as_mut().poll_frame(cx)) {
+                None => {
+                    self.finished = true;
+                    return Poll::Ready(Ok(std::mem::take(&mut self.collected)));
+                }
+                Some(Err(error)) => {
+                    self.finished = true;
+                    return Poll::Ready(Err(CollectionIssue::Stream(error)));
+                }
+                Some(Ok(frame)) => match frame.into_data() {
+                    Ok(mut bytes) => {
+                        if let Some(limit) = self.limit
+                            && bytes.len() > limit.saturating_sub(self.received)
+                        {
+                            let prefix = bytes.split_to(limit.saturating_sub(self.received));
+                            self.collected.push_frame(Frame::data(prefix));
+                            self.received = limit;
+                            self.overflow = Some(bytes);
+                            self.finished = true;
+                            return Poll::Ready(Err(CollectionIssue::Limit { limit }));
+                        }
+                        self.received = self.received.saturating_add(bytes.len());
+                        self.collected.push_frame(Frame::data(bytes));
+                    }
+                    Err(trailers) => self.collected.push_frame(trailers),
+                },
+            }
+        }
+        cx.waker().wake_by_ref();
+        Poll::Pending
+    }
+}
+
+/// Future returned by [`BodyExt::collect_with`](super::BodyExt::collect_with).
+pub struct CollectWith<B>(Option<BodyCollection<B>>);
+
 impl<B> CollectWith<B> {
     pub(crate) fn new(body: B, opts: CollectOptions) -> Self {
-        Self {
-            collected: Some(Collected::default()),
-            read_len: 0,
-            max_size: opts.max_size,
-            timeout: opts.timeout,
-            body: Some(body),
-            sleep: opts.timeout.map(tokio::time::sleep),
-        }
+        Self(Some(BodyCollection::with_options(body, opts)))
     }
 }
 
@@ -117,81 +256,45 @@ where
 {
     type Output = Result<Collected<Bytes>, CollectError>;
 
-    fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
-        let mut this = self.project();
-
-        // Race the deadline first so a stalled body still stops on time.
-        if let Some(sleep) = this.sleep.as_mut().as_pin_mut() {
-            if sleep.poll(cx).is_ready() {
-                let read = this.collected.take().expect("polled after complete");
-                let body = this.body.take().expect("polled after complete");
-                let after = this.timeout.expect("sleep present implies a timeout");
-                return Poll::Ready(Err(CollectError::stopped(
-                    read,
-                    Body::new(body),
-                    CollectErrorKind::TimedOut { after },
+    fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
+        let Some(mut operation) = self.0.take() else {
+            return Poll::Pending;
+        };
+        let issue = match operation.poll_collect(cx) {
+            Poll::Pending => {
+                self.0 = Some(operation);
+                return Poll::Pending;
+            }
+            Poll::Ready(Ok(collected)) => return Poll::Ready(Ok(collected)),
+            Poll::Ready(Err(issue)) => issue,
+        };
+        let kind = match issue {
+            CollectionIssue::Stream(error) => {
+                return Poll::Ready(Err(CollectError::stream(
+                    operation.collected.to_bytes(),
+                    error.into(),
                 )));
             }
-        }
-
-        loop {
-            let frame = {
-                let body = this.body.as_mut().expect("polled after complete");
-                ready!(Pin::new(body).poll_frame(cx))
-            };
-
-            match frame {
-                Some(Ok(frame)) => {
-                    let data_len = frame.data_ref().map(Buf::remaining);
-                    match (data_len, *this.max_size) {
-                        (Some(len), Some(max)) if *this.read_len + len > max => {
-                            // Split precisely at the cap: keep `take` bytes, push
-                            // the rest back in front of the still-unread remainder.
-                            let mut data = frame.into_data().ok().expect("checked via data_ref");
-                            let take = max - *this.read_len;
-                            let head = data.split_to(take);
-                            if head.has_remaining() {
-                                this.collected
-                                    .as_mut()
-                                    .unwrap()
-                                    .push_frame(Frame::data(head));
-                            }
-                            *this.read_len = max;
-
-                            let read = this.collected.take().expect("polled after complete");
-                            let body = this.body.take().expect("polled after complete");
-                            let remainder = Body::new(Chain::new(Full::new(data), body));
-                            return Poll::Ready(Err(CollectError::stopped(
-                                read,
-                                remainder,
-                                CollectErrorKind::CapReached { limit: max },
-                            )));
-                        }
-                        (Some(len), _) => {
-                            *this.read_len += len;
-                            this.collected.as_mut().unwrap().push_frame(frame);
-                        }
-                        (None, _) => {
-                            // non-data frame (e.g. trailers)
-                            this.collected.as_mut().unwrap().push_frame(frame);
-                        }
-                    }
-                }
-                Some(Err(err)) => {
-                    let read = this.collected.take().expect("polled after complete");
-                    return Poll::Ready(Err(CollectError::stream(read.to_bytes(), err.into())));
-                }
-                None => {
-                    return Poll::Ready(Ok(this.collected.take().expect("polled after complete")));
-                }
-            }
-        }
+            CollectionIssue::Limit { limit } => CollectErrorKind::CapReached { limit },
+            CollectionIssue::TimedOut { after } => CollectErrorKind::TimedOut { after },
+            CollectionIssue::Finished => return Poll::Pending,
+        };
+        let body = *Pin::into_inner(operation.body);
+        let remainder = match operation.overflow {
+            Some(data) => Body::new(Chain::new(Full::new(data), body)),
+            None => Body::new(body),
+        };
+        Poll::Ready(Err(CollectError::stopped(
+            operation.collected,
+            remainder,
+            kind,
+        )))
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::CollectOptions;
+    use super::{BodyCollection, CollectOptions, CollectionIssue};
     use crate::body::util::{BodyExt, CollectErrorKind};
     use crate::{Body, HeaderMap, body::Frame};
     use bytes::Bytes;
@@ -199,6 +302,62 @@ mod tests {
     use rama_core::futures::{StreamExt, stream};
     use std::assert_matches;
     use std::{future::Future as _, pin::Pin, task::Poll, time::Duration};
+
+    #[tokio::test]
+    async fn split_frame_preserves_prefix_overflow_and_unread_data()
+    -> Result<(), (usize, Bytes, Option<Frame<Bytes>>, Bytes)> {
+        let mut operation = BodyCollection::new(body_from_chunks(&[b"ab", b"cde", b"f"]), 3);
+        let stopped = operation.collect().await;
+        let count = operation.received();
+        let (accepted, tail, body) = operation.into_parts();
+        let accepted = accepted.to_bytes();
+        let remaining = body
+            .collect()
+            .await
+            .map_or_else(|err| err.bytes_read(), |rest| rest.to_bytes());
+        if matches!(stopped, Err(CollectionIssue::Limit { limit: 3 }))
+            && count == 3
+            && accepted == "abc"
+            && tail
+                .as_ref()
+                .and_then(Frame::data_ref)
+                .is_some_and(|b| *b == "de")
+            && remaining == "f"
+        {
+            Ok(())
+        } else {
+            Err((count, accepted, tail, remaining))
+        }
+    }
+
+    #[tokio::test]
+    async fn borrowed_wait_survives_interruption_and_keeps_native_error()
+    -> Result<(), (usize, Bytes)> {
+        use crate::body::util::StreamBody;
+        let frames = stream::iter([Ok(Frame::data(Bytes::from_static(b"accepted")))]).chain(
+            stream::once(async {
+                tokio::task::yield_now().await;
+                Err(17_u16)
+            }),
+        );
+        let mut collection = BodyCollection::new(StreamBody::new(frames), 32);
+        let interrupted = std::future::poll_fn(|cx| {
+            Poll::Ready(std::pin::pin!(collection.collect()).poll(cx).is_pending())
+        })
+        .await;
+        let count = collection.received();
+        let result = collection.collect().await;
+        let prefix = collection.into_parts().0.to_bytes();
+        if interrupted
+            && count == 8
+            && matches!(result, Err(CollectionIssue::Stream(17)))
+            && prefix == "accepted"
+        {
+            Ok(())
+        } else {
+            Err((count, prefix))
+        }
+    }
 
     fn body_from_chunks(chunks: &[&'static [u8]]) -> Body {
         let items: Vec<Result<Bytes, BoxError>> =

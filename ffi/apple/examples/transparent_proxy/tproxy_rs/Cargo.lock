@@ -15,7 +15,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "df3ca8d1551af9c10613a1d38022524dc2ea76206f87b36e9d273bbe8e3e8d05"
 dependencies = [
  "cfg-if",
- "getrandom 0.3.4",
  "getrandom 0.4.4",
  "once_cell",
  "serde",
@@ -186,7 +185,7 @@ dependencies = [
  "regex",
  "rustc-hash",
  "shlex 2.0.1",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -634,9 +633,9 @@ dependencies = [
 
 [[package]]
 name = "dial9"
-version = "0.5.10"
+version = "0.5.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63d4816b7e2be7f4ed21abfb7e5424f88d94cac31d6badb14a8934682e68bc81"
+checksum = "d63b0d57a1b38ec30602f851959f216e524a08b35fe58292e45a8e8f556d00ff"
 dependencies = [
  "bon",
  "dial9-core",
@@ -651,9 +650,9 @@ dependencies = [
 
 [[package]]
 name = "dial9-core"
-version = "0.5.9"
+version = "0.5.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e00d8e215ab1ca5ec46ebf751bfcfcf4efea4f6e2ef04e4027fcd8e30dcd15e"
+checksum = "19dc46f4f4cf24d46f09e77ac7b443529becd21ba6111fcf32c84936d6c87ff9"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -686,9 +685,9 @@ dependencies = [
 
 [[package]]
 name = "dial9-metrique"
-version = "0.5.9"
+version = "0.5.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd946ad527d04efbf9df3faf42f44bc7b112da7586a23ccf6292040ed12d5388"
+checksum = "da3b1c4e99420a8b7e6f8beb614d719d4fee0a54264095eafab7a4debb5dbbf7"
 dependencies = [
  "dial9-core",
  "dial9-trace-format",
@@ -700,9 +699,9 @@ dependencies = [
 
 [[package]]
 name = "dial9-perf-self-profile"
-version = "0.5.9"
+version = "0.5.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "96f6272adea88a3bc81a33183cb83cddbc16d64713fd3a5d17acd0f907d16e79"
+checksum = "1ad583ee4f31051f7271512c51e4d97ed9809dfe768923f7f2a8c300eed57d52"
 dependencies = [
  "blazesym",
  "bytes",
@@ -718,9 +717,9 @@ dependencies = [
 
 [[package]]
 name = "dial9-tokio-telemetry"
-version = "0.5.10"
+version = "0.5.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a8007e6250f0febae31d671eeba5fb5207398236fc435493a0798f3353b98137"
+checksum = "948a065e6be2176a64fae4d8876b1bc39328dab47bbf1751808b234453d11dd3"
 dependencies = [
  "bon",
  "bytes",
@@ -742,9 +741,9 @@ dependencies = [
 
 [[package]]
 name = "dial9-trace-format"
-version = "0.5.6"
+version = "0.5.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31194f18022508bb6fe86f21853c76d2246822d1cfed15fad03f6cd5c1ac4bef"
+checksum = "ace3239ded631a05095c5bcb23fa08278e361e958245c9da9c010951987c0bab"
 dependencies = [
  "ahash",
  "dial9-trace-format-derive",
@@ -754,9 +753,9 @@ dependencies = [
 
 [[package]]
 name = "dial9-trace-format-derive"
-version = "0.5.6"
+version = "0.5.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dafb5a1c246cacb36b8ae4617e3506269dd113371e6cd7106a280f2961d166d9"
+checksum = "2ef5c194745e990ba58617848ecbc0ff6831555d5e709dedaa4fd680e03b1757"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -824,7 +823,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e35d6e78f4cebb90e51d543db8fe41528851d6deeef6ef21ebd4bfdc1e784776"
 dependencies = [
  "libc",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -1376,6 +1375,15 @@ name = "itertools"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc"
+dependencies = [
+ "either",
+]
+
+[[package]]
+name = "itertools"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de7aab33a5f321dcd218eee5771b2b5fab21fcc09c39b40b7e2adb8fd882bfe8"
 dependencies = [
  "either",
 ]
@@ -2325,7 +2333,7 @@ dependencies = [
 
 [[package]]
 name = "rama"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "base64",
@@ -2402,7 +2410,7 @@ dependencies = [
 
 [[package]]
 name = "rama-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "asynk-strim",
@@ -2431,7 +2439,7 @@ dependencies = [
 
 [[package]]
 name = "rama-crypto"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "base64",
@@ -2463,7 +2471,7 @@ dependencies = [
 
 [[package]]
 name = "rama-dns"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -2487,14 +2495,14 @@ dependencies = [
 
 [[package]]
 name = "rama-error"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "tokio",
 ]
 
 [[package]]
 name = "rama-fastcgi"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "memchr",
  "rama-core",
@@ -2507,7 +2515,7 @@ dependencies = [
 
 [[package]]
 name = "rama-grpc"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "arc-swap",
  "base64",
@@ -2533,7 +2541,7 @@ dependencies = [
 
 [[package]]
 name = "rama-grpc-build"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "prettyplease",
  "proc-macro-crate",
@@ -2548,7 +2556,7 @@ dependencies = [
 
 [[package]]
 name = "rama-grpc-macros"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2558,7 +2566,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "async-compression",
@@ -2600,7 +2608,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-backend"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "parking_lot 0.13.0",
  "pin-project-lite",
@@ -2622,7 +2630,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "atomic-waker",
@@ -2648,7 +2656,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-headers"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "base64",
@@ -2666,7 +2674,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-hyperium"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "http",
  "http-body",
@@ -2678,7 +2686,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-macros"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -2688,7 +2696,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-types"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "bytes",
  "fnv",
@@ -2718,7 +2726,7 @@ dependencies = [
 
 [[package]]
 name = "rama-icap"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "itoa",
  "memchr",
@@ -2733,7 +2741,7 @@ dependencies = [
 
 [[package]]
 name = "rama-json"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "fearless_simd",
  "itoa",
@@ -2747,7 +2755,7 @@ dependencies = [
 
 [[package]]
 name = "rama-macros"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -2757,7 +2765,7 @@ dependencies = [
 
 [[package]]
 name = "rama-masque"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -2776,7 +2784,7 @@ dependencies = [
 
 [[package]]
 name = "rama-net"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -2790,7 +2798,7 @@ dependencies = [
  "dial9-trace-format",
  "idna",
  "ipnet",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "itoa",
  "jni",
  "libc",
@@ -2816,7 +2824,7 @@ dependencies = [
 
 [[package]]
 name = "rama-net-apple-networkextension"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "atomic-waker",
  "bindgen 0.73.2",
@@ -2837,7 +2845,7 @@ dependencies = [
 
 [[package]]
 name = "rama-net-apple-xpc"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "bindgen 0.73.2",
@@ -2852,7 +2860,7 @@ dependencies = [
 
 [[package]]
 name = "rama-quic"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "dial9-trace-format",
@@ -2882,7 +2890,7 @@ dependencies = [
 
 [[package]]
 name = "rama-quic-proto"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "rama-core",
  "rama-tls",
@@ -2893,7 +2901,7 @@ dependencies = [
 
 [[package]]
 name = "rama-socks5"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "byteorder",
  "dial9",
@@ -2909,7 +2917,7 @@ dependencies = [
 
 [[package]]
 name = "rama-tcp"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "dial9",
  "dial9-trace-format",
@@ -2926,7 +2934,7 @@ dependencies = [
 
 [[package]]
 name = "rama-tls"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -2952,7 +2960,7 @@ dependencies = [
 
 [[package]]
 name = "rama-tls-boring"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -2961,7 +2969,7 @@ dependencies = [
  "dial9",
  "dial9-trace-format",
  "flate2",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "moka",
  "parking_lot 0.13.0",
  "pin-project-lite",
@@ -2980,7 +2988,7 @@ dependencies = [
 
 [[package]]
 name = "rama-tls-rustls"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "dial9",
  "dial9-trace-format",
@@ -3000,7 +3008,7 @@ dependencies = [
 
 [[package]]
 name = "rama-tower"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "http",
  "http-body",
@@ -3014,7 +3022,7 @@ dependencies = [
 
 [[package]]
 name = "rama-ua"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "chacha20",
@@ -3033,7 +3041,7 @@ dependencies = [
 
 [[package]]
 name = "rama-udp"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "libc",
@@ -3048,7 +3056,7 @@ dependencies = [
 
 [[package]]
 name = "rama-unix"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "libc",
  "pin-project-lite",
@@ -3060,7 +3068,7 @@ dependencies = [
 
 [[package]]
 name = "rama-utils"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "atomic-waker",
  "base64",
@@ -3081,7 +3089,7 @@ dependencies = [
 
 [[package]]
 name = "rama-ws"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "dial9-trace-format",
  "flate2",
@@ -3301,7 +3309,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -3675,7 +3683,7 @@ dependencies = [
  "fastrand",
  "once_cell",
  "rustix",
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]
@@ -4203,7 +4211,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.61.2",
+ "windows-sys 0.52.0",
 ]
 
 [[package]]

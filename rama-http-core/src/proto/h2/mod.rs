@@ -182,7 +182,7 @@ where
                             // streaming state, we either finished it
                             // somehow, or the remote reset us.
                             return Poll::Ready(Err(crate::Error::new_body_write(
-                                "send stream capacity unexpectedly closed",
+                                crate::StateFailure::CapacityClosed,
                             )));
                         }
                     }
@@ -295,7 +295,7 @@ where
 fn length_mismatch<B: Buf>(body_tx: &mut SendStream<SendBuf<B>>) -> crate::Error {
     // The peer did nothing wrong: this endpoint cannot complete the message it started.
     body_tx.send_reset(crate::h2::Reason::INTERNAL_ERROR);
-    crate::Error::new_body_write("body length does not match its content-length")
+    crate::Error::new_body_write(crate::StateFailure::LengthMismatch)
 }
 
 /// Fit an outgoing trailer section to HTTP/2: outer whitespace trimmed and fields not

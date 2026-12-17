@@ -787,9 +787,9 @@ dependencies = [
 
 [[package]]
 name = "itertools"
-version = "0.15.0"
+version = "0.16.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc"
+checksum = "de7aab33a5f321dcd218eee5771b2b5fab21fcc09c39b40b7e2adb8fd882bfe8"
 dependencies = [
  "either",
 ]
@@ -1344,7 +1344,7 @@ dependencies = [
 
 [[package]]
 name = "rama-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "asynk-strim",
@@ -1370,7 +1370,7 @@ dependencies = [
 
 [[package]]
 name = "rama-crypto"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "aws-lc-rs",
@@ -1404,14 +1404,14 @@ dependencies = [
 
 [[package]]
 name = "rama-error"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "tokio",
 ]
 
 [[package]]
 name = "rama-macros"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -1421,7 +1421,7 @@ dependencies = [
 
 [[package]]
 name = "rama-net"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -1432,7 +1432,7 @@ dependencies = [
  "core-foundation",
  "csv",
  "ipnet",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "itoa",
  "jni",
  "libc",
@@ -1458,7 +1458,7 @@ dependencies = [
 
 [[package]]
 name = "rama-tls"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -1482,12 +1482,12 @@ dependencies = [
 
 [[package]]
 name = "rama-tls-boring"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
  "base64",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "moka",
  "parking_lot 0.13.0",
  "pin-project-lite",
@@ -1505,7 +1505,7 @@ dependencies = [
 
 [[package]]
 name = "rama-tls-rustls"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "moka",
  "pin-project-lite",
@@ -1514,7 +1514,6 @@ dependencies = [
  "rama-net",
  "rama-tls",
  "rama-utils",
- "rcgen",
  "rustls",
  "rustls-webpki",
  "tokio",
@@ -1524,7 +1523,7 @@ dependencies = [
 
 [[package]]
 name = "rama-utils"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "atomic-waker",
  "base64",

@@ -172,13 +172,8 @@ impl Http1Transaction for Server {
                 Ok(httparse::Status::Partial) => return Ok(None),
                 // if invalid Token, try to determine if for method or path
                 Err(httparse::Error::Token) => {
-                    return Err({
-                        if req.method.is_none() {
-                            Parse::Method
-                        } else {
-                            debug_assert!(req.path.is_none());
-                            Parse::Uri
-                        }
+                    return Err(Parse::Token {
+                        method: req.method.is_none(),
                     });
                 }
                 Err(err) => return Err(err.into()),
@@ -3398,7 +3393,8 @@ mod tests {
     }
 
     #[test]
-    fn parse_applies_the_shared_header_defaults() {
+    fn parse_applies_the_shared_header_defaults()
+    -> Result<(), (bool, usize, usize, crate::Result<Option<HeaderMap>>)> {
         fn head(first_line: &str, headers: usize, value_len: usize) -> BytesMut {
             let mut head = BytesMut::from(first_line);
             let value = "v".repeat(value_len);
@@ -3413,12 +3409,11 @@ mod tests {
         // (headers, value length, accepted); each line costs its value plus about 10 octets
         for (headers, value_len, accepted) in [
             (count, 1, true),
-            (count + 1, 1, false),
-            (1, big - 64, true),
-            (1, big + 1, false),
+            (count.saturating_add(1), 1, false),
+            (1, big.saturating_sub(64), true),
+            (1, big.saturating_add(1), false),
         ] {
             for is_request in [true, false] {
-                let case = format!("request {is_request}, {headers} x {value_len}");
                 let ctx = ParseContext {
                     req_method: &mut Some(Method::GET),
                     h1_parser_config: Default::default(),
@@ -3435,17 +3430,32 @@ mod tests {
                 } else {
                     let mut bytes = head("HTTP/1.1 200 OK\r\n", headers, value_len);
                     Client::parse(&mut bytes, ctx).map(|head| head.map(|head| head.head.headers))
-                };
-                match parsed {
-                    Ok(Some(parsed)) => {
-                        assert!(accepted, "{case}");
-                        assert_eq!(parsed.len(), headers, "{case}");
+                }
+                .map_err(crate::Error::from);
+                let valid = match &parsed {
+                    Ok(head) => {
+                        accepted && head.as_ref().is_some_and(|fields| fields.len() == headers)
                     }
-                    Err(Parse::TooLarge) => assert!(!accepted, "{case}"),
-                    other => panic!("{case}: {other:?}"),
+                    Err(error) => {
+                        let classified = error.is_parse_too_large()
+                            && (!is_request
+                                || Server::on_error(error).is_some_and(|head| {
+                                    head.subject == StatusCode::REQUEST_HEADER_FIELDS_TOO_LARGE
+                                }));
+                        let too_many = matches!(
+                            error.cause_ref(),
+                            Some(crate::Cause::Parse(parser))
+                                if matches!(parser.as_ref(), crate::ParserError::Http(httparse::Error::TooManyHeaders))
+                        );
+                        !accepted && classified && too_many == (headers > count)
+                    }
+                };
+                if !valid {
+                    return Err((is_request, headers, value_len, parsed));
                 }
             }
         }
+        Ok(())
     }
 
     #[test]

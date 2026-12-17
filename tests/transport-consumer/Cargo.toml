@@ -1,0 +1,23 @@
+[workspace]
+resolver = "3"
+
+[package]
+name = "rama-transport-consumer"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[[test]]
+name = "transport"
+path = "transport.rs"
+
+[dependencies]
+rama-core = { path = "../../rama-core", default-features = false, features = ["std"] }
+rama-crypto = { path = "../../rama-crypto", default-features = false, features = ["aws-lc", "native-certs"] }
+rama-dns = { path = "../../rama-dns", default-features = false }
+rama-http = { path = "../../rama-http", default-features = false }
+rama-http-core = { path = "../../rama-http-core", default-features = false }
+rama-http-types = { path = "../../rama-http-types", default-features = false }
+rama-net = { path = "../../rama-net", default-features = false, features = ["std"] }
+rama-tls-rustls = { path = "../../rama-tls-rustls", default-features = false, features = ["aws-lc"] }
+tokio = { version = "1.54.2", features = ["io-util", "macros", "rt", "time"] }

@@ -54,7 +54,9 @@ use tokio::io::unix::AsyncFd;
 use tokio::time::Instant;
 
 use super::{
-    in_flight::{Abandoned, InFlight, coalesced_stream, leading_dot_refusal},
+    in_flight::{
+        Abandoned, Record, RecordFlights as InFlight, coalesced_stream, leading_dot_refusal,
+    },
     limit::{DnsTimeoutError, Limits, LookupLimit, deadline_after},
     resolver::{
         DnsAddressResolver, DnsCnameResolver, DnsResolver, DnsServiceBindingResolver,
@@ -163,7 +165,7 @@ impl AppleDnsResolver {
         parser: P,
     ) -> impl Stream<Item = Result<T, BoxError>> + Send + '_
     where
-        T: fmt::Debug + Clone + Send + Sync + 'static,
+        T: Record + fmt::Debug + Clone + Send + Sync + 'static,
         P: Fn(&[u8], &[u8], &mut dyn FnMut(T)) -> Result<(), BoxError> + Send + Sync + 'static,
     {
         if let Some(err) = leading_dot_refusal(&domain) {
@@ -180,7 +182,7 @@ impl AppleDnsResolver {
         // the name goes out without its root dot: `x` and `x.` are one query
         let key = (domain.clone(), rrtype);
         Either::Right(coalesced_stream(
-            self.in_flight.clone(),
+            T::flights(&self.in_flight).clone(),
             key,
             timeout,
             move || limited_query_stream(domain, timeout, limit, rrtype, parser),

@@ -1279,6 +1279,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "itertools"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de7aab33a5f321dcd218eee5771b2b5fab21fcc09c39b40b7e2adb8fd882bfe8"
+dependencies = [
+ "either",
+]
+
+[[package]]
 name = "itoa"
 version = "1.0.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2067,7 +2076,7 @@ dependencies = [
 
 [[package]]
 name = "rama"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "base64",
@@ -2144,7 +2153,7 @@ dependencies = [
 
 [[package]]
 name = "rama-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "asynk-strim",
@@ -2170,7 +2179,7 @@ dependencies = [
 
 [[package]]
 name = "rama-crypto"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "base64",
@@ -2203,7 +2212,7 @@ dependencies = [
 
 [[package]]
 name = "rama-dns"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -2226,14 +2235,14 @@ dependencies = [
 
 [[package]]
 name = "rama-error"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "tokio",
 ]
 
 [[package]]
 name = "rama-fastcgi"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "memchr",
  "rama-core",
@@ -2258,7 +2267,7 @@ dependencies = [
 
 [[package]]
 name = "rama-grpc"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "arc-swap",
  "base64",
@@ -2281,7 +2290,7 @@ dependencies = [
 
 [[package]]
 name = "rama-grpc-build"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "prettyplease",
  "proc-macro-crate",
@@ -2296,7 +2305,7 @@ dependencies = [
 
 [[package]]
 name = "rama-grpc-macros"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -2306,7 +2315,7 @@ dependencies = [
 
 [[package]]
 name = "rama-haproxy"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "rama-core",
  "rama-net",
@@ -2316,7 +2325,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "base64",
@@ -2351,7 +2360,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-backend"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "parking_lot 0.13.0",
  "pin-project-lite",
@@ -2374,7 +2383,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "atomic-waker",
@@ -2400,7 +2409,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-headers"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "base64",
@@ -2418,7 +2427,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-hyperium"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "http",
  "http-body",
@@ -2430,7 +2439,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-macros"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -2440,7 +2449,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-types"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "bytes",
  "fnv",
@@ -2470,7 +2479,7 @@ dependencies = [
 
 [[package]]
 name = "rama-icap"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "itoa",
  "memchr",
@@ -2485,7 +2494,7 @@ dependencies = [
 
 [[package]]
 name = "rama-js"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "core-foundation",
@@ -2501,7 +2510,7 @@ dependencies = [
 
 [[package]]
 name = "rama-json"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "fearless_simd",
  "itoa",
@@ -2515,7 +2524,7 @@ dependencies = [
 
 [[package]]
 name = "rama-macros"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -2525,7 +2534,7 @@ dependencies = [
 
 [[package]]
 name = "rama-masque"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -2544,7 +2553,7 @@ dependencies = [
 
 [[package]]
 name = "rama-net"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -2555,7 +2564,7 @@ dependencies = [
  "core-foundation",
  "csv",
  "ipnet",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "itoa",
  "jni",
  "libc",
@@ -2581,7 +2590,7 @@ dependencies = [
 
 [[package]]
 name = "rama-quic"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arbitrary",
@@ -2612,7 +2621,7 @@ dependencies = [
 
 [[package]]
 name = "rama-quic-proto"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "arbitrary",
  "rama-core",
@@ -2624,7 +2633,7 @@ dependencies = [
 
 [[package]]
 name = "rama-socks5"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "byteorder",
  "rama-core",
@@ -2638,7 +2647,7 @@ dependencies = [
 
 [[package]]
 name = "rama-tcp"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "libc",
  "parking_lot 0.13.0",
@@ -2653,7 +2662,7 @@ dependencies = [
 
 [[package]]
 name = "rama-tls"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -2678,14 +2687,14 @@ dependencies = [
 
 [[package]]
 name = "rama-tls-boring"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
  "base64",
  "brotli",
  "flate2",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "moka",
  "parking_lot 0.13.0",
  "pin-project-lite",
@@ -2705,7 +2714,7 @@ dependencies = [
 
 [[package]]
 name = "rama-tls-rustls"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "moka",
  "pin-project-lite",
@@ -2724,7 +2733,7 @@ dependencies = [
 
 [[package]]
 name = "rama-tower"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "http",
  "http-body",
@@ -2738,7 +2747,7 @@ dependencies = [
 
 [[package]]
 name = "rama-ua"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "chacha20",
@@ -2757,7 +2766,7 @@ dependencies = [
 
 [[package]]
 name = "rama-udp"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "libc",
@@ -2772,7 +2781,7 @@ dependencies = [
 
 [[package]]
 name = "rama-unix"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "libc",
  "pin-project-lite",
@@ -2784,7 +2793,7 @@ dependencies = [
 
 [[package]]
 name = "rama-utils"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "atomic-waker",
  "base64",
@@ -2805,7 +2814,7 @@ dependencies = [
 
 [[package]]
 name = "rama-ws"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "rama-core",
  "rama-http",

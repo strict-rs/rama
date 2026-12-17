@@ -62,7 +62,9 @@ use rama_core::error::BoxError;
 
 pub use self::channel::Channel;
 pub use self::collect_error::{CollectError, CollectErrorKind};
-pub use self::collect_with::{CollectOptions, CollectWith};
+pub use self::collect_with::{
+    BodyCollection, CollectOptions, CollectWith, CollectionFailure, CollectionIssue,
+};
 pub use self::collected::Collected;
 pub use self::either::Either;
 pub use self::empty::Empty;

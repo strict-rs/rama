@@ -1,7 +1,7 @@
 use schannel::cert_context::ValidUses;
 use schannel::cert_store::CertStore;
 
-use super::{CertificateResult, sort_and_deduplicate};
+use super::{CertificateResult, ErrorKind, WindowsOperation, sort_and_deduplicate};
 use crate::pki_types::CertificateDer;
 
 static PKIX_SERVER_AUTH: &str = "1.3.6.1.5.5.7.3.1";
@@ -15,23 +15,49 @@ pub(super) fn load_native_certs() -> CertificateResult {
     // LOCAL_MACHINE in addition to CURRENT_USER matters:
     // enterprise/admin-installed roots typically live under LOCAL_MACHINE\ROOT,
     // which a per-user-only read would miss.
-    const OPENERS: &[OpenStoreFn] = &[CertStore::open_current_user, CertStore::open_local_machine];
+    const OPENERS: &[(&str, OpenStoreFn)] = &[
+        ("CURRENT_USER", CertStore::open_current_user),
+        ("LOCAL_MACHINE", CertStore::open_local_machine),
+    ];
     // Omit CA: that Windows store contains intermediates, not trust anchors.
     const STORE_NAMES: &[&str] = &["ROOT"];
 
-    for &open in OPENERS {
+    for &(location, open) in OPENERS {
+        let failure = |operation, error| ErrorKind::Windows {
+            store: location,
+            operation,
+            error,
+        };
         for &store_name in STORE_NAMES {
             let store = match open(store_name) {
                 Ok(store) => store,
                 Err(err) => {
-                    result.os_source_error(err.into(), "failed to open windows certificate store");
+                    result.os_source_error(
+                        failure(WindowsOperation::Open, err),
+                        "failed to open windows certificate store",
+                    );
                     continue;
                 }
             };
 
             for cert in store.certs() {
-                let time_valid = cert.is_time_valid().unwrap_or_default();
-                let tls_usable = cert.valid_uses().map(usable_for_tls).unwrap_or_default();
+                let time_valid = cert.is_time_valid().unwrap_or_else(|error| {
+                    result.os_error(
+                        failure(WindowsOperation::Validity, error),
+                        "inspect certificate validity",
+                    );
+                    false
+                });
+                let tls_usable = cert
+                    .valid_uses()
+                    .map(usable_for_tls)
+                    .unwrap_or_else(|error| {
+                        result.os_error(
+                            failure(WindowsOperation::Usage, error),
+                            "inspect certificate usage",
+                        );
+                        false
+                    });
                 if time_valid && tls_usable {
                     result
                         .certs

@@ -62,6 +62,15 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "57b212daf2e827b1ccdd778b7eb48ba433e58cb0e4f27b43cd6b7a608425a014"
 
 [[package]]
+name = "android_system_properties"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "204ddd8b860c1ff4b89d3cef1d23180caa4d0c34d34c9c2b009bc441ffb94d0f"
+dependencies = [
+ "libc",
+]
+
+[[package]]
 name = "anstream"
 version = "1.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -250,15 +259,15 @@ checksum = "1505bd5d3d116872e7271a6d4e16d81d0c8570876c8de68093a09ac269d8aac0"
 
 [[package]]
 name = "autocfg"
-version = "1.5.1"
+version = "1.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f2032f911046de80f0a198e0901378627c33f59ea0ac00e363d481118bd70a53"
+checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "aws-config"
-version = "1.14.0"
+version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "86856edf80d4bea9dbc2bd92da89fc2dbdf5f67d2cb2cd365f62da9bc15c71e9"
+checksum = "9df454a9e18966698c6ec1900d4aba3aa43541c32f11ee88869f292b2b24218d"
 dependencies = [
  "aws-credential-types",
  "aws-runtime",
@@ -282,9 +291,9 @@ dependencies = [
 
 [[package]]
 name = "aws-credential-types"
-version = "1.3.2"
+version = "1.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d13ca97060325a6f08feaad87d4a65c850192fd7b10372cd1f79d1f7d5a569e5"
+checksum = "60b269bb580b71471e58925320df40a5d1ab49d2f07ba4dd48ba003c0843de1e"
 dependencies = [
  "aws-smithy-async",
  "aws-smithy-runtime-api",
@@ -333,9 +342,9 @@ dependencies = [
 
 [[package]]
 name = "aws-runtime"
-version = "1.11.0"
+version = "1.12.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6e19a9e6a500fd13da1d4393b018b22d499c49fa5cff09bd03499f603840d442"
+checksum = "730a879a9973a41ab3800ac7a163740dd8be0d67b4406e063b33b166a3a2d203"
 dependencies = [
  "aws-credential-types",
  "aws-sigv4",
@@ -353,15 +362,16 @@ dependencies = [
  "http-body",
  "percent-encoding",
  "pin-project-lite",
+ "tokio",
  "tracing",
  "uuid",
 ]
 
 [[package]]
 name = "aws-sdk-s3"
-version = "1.165.0"
+version = "1.166.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "91d26dd3929e7ae497fdd189a29c64cfb7f55450fac26e4fc6863dbe1cb9299a"
+checksum = "925a9726e5fe902890ff1932e68528a178cea0076bd8a87c68208682c3ffc057"
 dependencies = [
  "arc-swap",
  "aws-credential-types",
@@ -395,9 +405,9 @@ dependencies = [
 
 [[package]]
 name = "aws-sdk-sts"
-version = "1.133.0"
+version = "1.134.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c8e5f7ff68c17b938bbe2250af11a4322dc9be88ce6776ca114eef90ea97247e"
+checksum = "7dd4e2ecf80cca5a6d51ce42e870c8d4ae81e9d4c3b0f9c96ec57b3e051c1e42"
 dependencies = [
  "arc-swap",
  "aws-credential-types",
@@ -421,9 +431,9 @@ dependencies = [
 
 [[package]]
 name = "aws-sigv4"
-version = "1.7.0"
+version = "1.7.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "662b23f91d63437d26325d075a7415106cc5d92f5ae9a0352bbf76bf72dfd73c"
+checksum = "cc0965153de30a2a1e07b331cc1b2007cb420dafbdf94ce92dd2faf9d18e8e5b"
 dependencies = [
  "aws-credential-types",
  "aws-smithy-eventstream",
@@ -889,9 +899,9 @@ dependencies = [
 
 [[package]]
 name = "brotli"
-version = "9.1.5"
+version = "9.1.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "8aa80dae1bf2461007e6b64308edc7c59b1aca84e5b0fc59dc0a22606d897a86"
+checksum = "3f0a0059e8bade81e72d4f7f1c4a13f23b8463f325e2c847b0eb144fd795d8d2"
 dependencies = [
  "alloc-no-stdlib",
  "alloc-stdlib",
@@ -1088,16 +1098,6 @@ name = "colorchoice"
 version = "1.0.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
-
-[[package]]
-name = "combine"
-version = "4.6.10"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4975c25ba6a0c525b83d1595ce81a38c8fdfe494c9d54a16d4b5509c57f8dc22"
-dependencies = [
- "bytes",
- "memchr",
-]
 
 [[package]]
 name = "compact_str"
@@ -1711,9 +1711,9 @@ dependencies = [
 
 [[package]]
 name = "dial9"
-version = "0.5.10"
+version = "0.5.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63d4816b7e2be7f4ed21abfb7e5424f88d94cac31d6badb14a8934682e68bc81"
+checksum = "d63b0d57a1b38ec30602f851959f216e524a08b35fe58292e45a8e8f556d00ff"
 dependencies = [
  "bon",
  "dial9-core",
@@ -1729,9 +1729,9 @@ dependencies = [
 
 [[package]]
 name = "dial9-core"
-version = "0.5.9"
+version = "0.5.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5e00d8e215ab1ca5ec46ebf751bfcfcf4efea4f6e2ef04e4027fcd8e30dcd15e"
+checksum = "19dc46f4f4cf24d46f09e77ac7b443529becd21ba6111fcf32c84936d6c87ff9"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -1753,9 +1753,9 @@ dependencies = [
 
 [[package]]
 name = "dial9-destinations-s3"
-version = "0.5.10"
+version = "0.5.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "91606c94f0375334892f9ec0727fc1c46d467aa33de2c8ad7e6712c563e39955"
+checksum = "83b5f73b71f7da3c0f688368d34fc01ce945f86da09a65c35a64bf406f6c048f"
 dependencies = [
  "aws-config",
  "aws-sdk-s3",
@@ -1782,9 +1782,9 @@ dependencies = [
 
 [[package]]
 name = "dial9-metrique"
-version = "0.5.9"
+version = "0.5.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dd946ad527d04efbf9df3faf42f44bc7b112da7586a23ccf6292040ed12d5388"
+checksum = "da3b1c4e99420a8b7e6f8beb614d719d4fee0a54264095eafab7a4debb5dbbf7"
 dependencies = [
  "dial9-core",
  "dial9-trace-format",
@@ -1796,9 +1796,9 @@ dependencies = [
 
 [[package]]
 name = "dial9-perf-self-profile"
-version = "0.5.9"
+version = "0.5.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "96f6272adea88a3bc81a33183cb83cddbc16d64713fd3a5d17acd0f907d16e79"
+checksum = "1ad583ee4f31051f7271512c51e4d97ed9809dfe768923f7f2a8c300eed57d52"
 dependencies = [
  "blazesym",
  "bytes",
@@ -1814,9 +1814,9 @@ dependencies = [
 
 [[package]]
 name = "dial9-tokio-telemetry"
-version = "0.5.10"
+version = "0.5.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a8007e6250f0febae31d671eeba5fb5207398236fc435493a0798f3353b98137"
+checksum = "948a065e6be2176a64fae4d8876b1bc39328dab47bbf1751808b234453d11dd3"
 dependencies = [
  "aws-config",
  "aws-sdk-s3",
@@ -1842,9 +1842,9 @@ dependencies = [
 
 [[package]]
 name = "dial9-trace-format"
-version = "0.5.6"
+version = "0.5.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "31194f18022508bb6fe86f21853c76d2246822d1cfed15fad03f6cd5c1ac4bef"
+checksum = "ace3239ded631a05095c5bcb23fa08278e361e958245c9da9c010951987c0bab"
 dependencies = [
  "ahash",
  "dial9-trace-format-derive",
@@ -1854,9 +1854,9 @@ dependencies = [
 
 [[package]]
 name = "dial9-trace-format-derive"
-version = "0.5.6"
+version = "0.5.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dafb5a1c246cacb36b8ae4617e3506269dd113371e6cd7106a280f2961d166d9"
+checksum = "2ef5c194745e990ba58617848ecbc0ff6831555d5e709dedaa4fd680e03b1757"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -2418,14 +2418,13 @@ dependencies = [
 
 [[package]]
 name = "generator"
-version = "0.8.13"
+version = "0.8.15"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "66831419d9074e766421508dff218bf79d99616bc5e56e34599d3b433714a4a4"
+checksum = "aa83ebf2cebe8c974e052e120d354ccfd167556e0530602579f1ade5c2fae4b9"
 dependencies = [
  "libc",
  "log",
- "windows-core",
- "windows-sys 0.61.2",
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -2790,9 +2789,9 @@ dependencies = [
 
 [[package]]
 name = "hyper-rustls"
-version = "0.27.10"
+version = "0.27.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dfa8e654703247911e29c23fbeaa261834bd9bb74efba2f9acddc37bfb127f53"
+checksum = "9c0534eaceb2efbacd90cfc1e9263d6b58a94340cafa4f0c3f093181ff5826a1"
 dependencies = [
  "http",
  "hyper",
@@ -2959,9 +2958,9 @@ dependencies = [
 
 [[package]]
 name = "indoc"
-version = "2.0.8"
+version = "2.0.9"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a37b2691796cffeb8a8cd305ac66e65841559f147f4e63231d0eafa4db5384d1"
+checksum = "76e7217d10630ccd0e2f599fb4093264334839c620648a103ac60b863438b05d"
 dependencies = [
  "rustversion",
 ]
@@ -2989,7 +2988,7 @@ dependencies = [
  "widestring",
  "windows-link 0.101.0",
  "windows-registry",
- "windows-result 0.101.0",
+ "windows-result",
 ]
 
 [[package]]
@@ -3040,6 +3039,15 @@ name = "itertools"
 version = "0.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8b4baf93f58d4425749ca49a51c50ebab072c5df6994d08fed93541c331481dc"
+dependencies = [
+ "either",
+]
+
+[[package]]
+name = "itertools"
+version = "0.16.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "de7aab33a5f321dcd218eee5771b2b5fab21fcc09c39b40b7e2adb8fd882bfe8"
 dependencies = [
  "either",
 ]
@@ -3156,32 +3164,31 @@ dependencies = [
 
 [[package]]
 name = "jni"
-version = "0.22.4"
+version = "0.22.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5efd9a482cf3a427f00d6b35f14332adc7902ce91efb778580e180ff90fa3498"
+checksum = "4248e6ad2d64f22d2571c2797765524dd5b54edb4fa77179bdee2130d85baf34"
 dependencies = [
+ "android_system_properties",
  "cfg-if",
- "combine",
  "jni-macros",
  "jni-sys",
  "log",
  "simd_cesu8",
  "thiserror 2.0.21",
- "walkdir",
- "windows-link 0.2.1",
+ "windows-link 0.100.0",
 ]
 
 [[package]]
 name = "jni-macros"
-version = "0.22.4"
+version = "0.22.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a00109accc170f0bdb141fed3e393c565b6f5e072365c3bd58f5b062591560a3"
+checksum = "672258ce91341391d5c8d2cea722d54890592df5f63c388d8316d01814fb38f9"
 dependencies = [
  "proc-macro2",
  "quote",
  "rustc_version",
  "simd_cesu8",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -3205,9 +3212,9 @@ dependencies = [
 
 [[package]]
 name = "jobserver"
-version = "0.1.35"
+version = "0.1.36"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1c00acbd29eabad4a2392fa0e921c874934dbbf4194312ad20f04a0ed67a3cb3"
+checksum = "a1cd2b3c7d559deea925c21c9ec750b70fccb124d77d9d66bdaad54796a61be2"
 dependencies = [
  "getrandom 0.4.4",
  "libc",
@@ -3702,7 +3709,7 @@ checksum = "743fb55ba31b18fb1ecef6bdc9aa2743314978ac084044301a7eee33fb99a20d"
 
 [[package]]
 name = "my_application"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "rama",
  "uuid1",
@@ -3926,13 +3933,13 @@ dependencies = [
 
 [[package]]
 name = "openssl-macros"
-version = "0.1.1"
+version = "0.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a948666b637a0f465e8564c73e89d4dde00d72d4d473cc972f390fc3dcee7d9c"
+checksum = "69b95b14a57dba1226deefbd9a1199f14bd1e8fbe47f87166ce2af627c8f7842"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 2.0.119",
+ "syn 3.0.10",
 ]
 
 [[package]]
@@ -4134,9 +4141,9 @@ version = "0.0.0"
 
 [[package]]
 name = "pem"
-version = "4.0.0"
+version = "4.0.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d354a98a3d1251555de99e8fdd8afda05573c31b82f59063a7b0a29b5527f120"
+checksum = "2562f7914a879222f3cd7641f89ed8f7f0d9784cd17252fb6ca092e7eab03560"
 dependencies = [
  "base64 0.23.1",
  "serde_core",
@@ -4603,9 +4610,9 @@ checksum = "263a3f48f01e7309e857138bd47f785585b4a005e8e56c6d2824ce91195999c3"
 
 [[package]]
 name = "psl"
-version = "2.1.276"
+version = "2.1.280"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "0ba9e896b2b7fc423fa1a62cd6445ff72757bb8aae68aaa27f5ae93624a175a1"
+checksum = "81994f2abe983e828d924803ec8acc3b2067d080b48315f7a636315b127075c4"
 dependencies = [
  "psl-types",
 ]
@@ -4739,7 +4746,7 @@ dependencies = [
 
 [[package]]
 name = "rama"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "base64 0.23.1",
@@ -4837,7 +4844,7 @@ dependencies = [
 
 [[package]]
 name = "rama-cli"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "arc-swap",
  "base64 0.23.1",
@@ -4847,7 +4854,7 @@ dependencies = [
  "dial9",
  "flate2",
  "hickory-resolver",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "jiff 1.1.1",
  "mimalloc",
  "parking_lot 0.13.0",
@@ -4866,7 +4873,7 @@ dependencies = [
 
 [[package]]
 name = "rama-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "asynk-strim",
@@ -4905,7 +4912,7 @@ dependencies = [
 
 [[package]]
 name = "rama-crypto"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "aws-lc-rs",
@@ -4942,7 +4949,7 @@ dependencies = [
 
 [[package]]
 name = "rama-dns"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -4975,21 +4982,21 @@ dependencies = [
 
 [[package]]
 name = "rama-error"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "tokio",
 ]
 
 [[package]]
 name = "rama-examples"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "base64 0.23.1",
  "clap",
  "dial9",
  "indexmap",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "itoa",
  "jiff 1.1.1",
  "libc",
@@ -5007,7 +5014,7 @@ dependencies = [
 
 [[package]]
 name = "rama-fastcgi"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "memchr",
  "parking_lot 0.13.0",
@@ -5023,7 +5030,7 @@ dependencies = [
 
 [[package]]
 name = "rama-grpc"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "arc-swap",
  "base64 0.23.1",
@@ -5052,7 +5059,7 @@ dependencies = [
 
 [[package]]
 name = "rama-grpc-build"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "prettyplease",
  "proc-macro-crate",
@@ -5067,7 +5074,7 @@ dependencies = [
 
 [[package]]
 name = "rama-grpc-examples"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "base64 0.23.1",
  "parking_lot 0.13.0",
@@ -5082,7 +5089,7 @@ dependencies = [
 
 [[package]]
 name = "rama-grpc-macros"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "proc-macro2",
  "quote",
@@ -5092,7 +5099,7 @@ dependencies = [
 
 [[package]]
 name = "rama-haproxy"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "parking_lot 0.13.0",
  "rama-core",
@@ -5105,7 +5112,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -5122,7 +5129,7 @@ dependencies = [
  "flate2",
  "http-range-header",
  "iri-string",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "jiff 1.1.1",
  "memchr",
  "mime_guess",
@@ -5159,7 +5166,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-backend"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "parking_lot 0.13.0",
  "pin-project-lite",
@@ -5186,7 +5193,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-core"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "atomic-waker",
@@ -5221,7 +5228,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-headers"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "base64 0.23.1",
@@ -5241,7 +5248,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-hyperium"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "http",
  "http-body",
@@ -5253,7 +5260,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-macros"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -5263,7 +5270,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-types"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "bytes",
  "fnv",
@@ -5295,7 +5302,7 @@ dependencies = [
 
 [[package]]
 name = "rama-icap"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "divan",
  "itoa",
@@ -5316,7 +5323,7 @@ dependencies = [
 
 [[package]]
 name = "rama-inspect"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "jiff 1.1.1",
  "parking_lot 0.13.0",
@@ -5328,7 +5335,7 @@ dependencies = [
 
 [[package]]
 name = "rama-js"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "core-foundation",
@@ -5345,7 +5352,7 @@ dependencies = [
 
 [[package]]
 name = "rama-json"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "fearless_simd",
  "itoa",
@@ -5360,7 +5367,7 @@ dependencies = [
 
 [[package]]
 name = "rama-macros"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "paste-test-suite",
  "proc-macro-crate",
@@ -5381,7 +5388,7 @@ dependencies = [
 
 [[package]]
 name = "rama-masque"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -5405,7 +5412,7 @@ dependencies = [
 
 [[package]]
 name = "rama-net"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -5419,7 +5426,7 @@ dependencies = [
  "dial9-trace-format",
  "idna",
  "ipnet",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "itoa",
  "jiff 1.1.1",
  "jni",
@@ -5452,7 +5459,7 @@ dependencies = [
 
 [[package]]
 name = "rama-net-apple-networkextension"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "atomic-waker",
  "bindgen 0.73.2",
@@ -5473,7 +5480,7 @@ dependencies = [
 
 [[package]]
 name = "rama-net-apple-xpc"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "bindgen 0.73.2",
@@ -5488,7 +5495,7 @@ dependencies = [
 
 [[package]]
 name = "rama-pac"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -5506,10 +5513,10 @@ dependencies = [
 
 [[package]]
 name = "rama-proxy"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "arc-swap",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "rama-core",
  "rama-http-types",
  "rama-net",
@@ -5525,7 +5532,7 @@ dependencies = [
 
 [[package]]
 name = "rama-quic"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arbitrary",
@@ -5561,7 +5568,7 @@ dependencies = [
 
 [[package]]
 name = "rama-quic-proto"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "arbitrary",
  "rama-core",
@@ -5574,7 +5581,7 @@ dependencies = [
 
 [[package]]
 name = "rama-socks5"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "byteorder",
  "dial9",
@@ -5592,7 +5599,7 @@ dependencies = [
 
 [[package]]
 name = "rama-tcp"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "dial9",
@@ -5610,7 +5617,7 @@ dependencies = [
 
 [[package]]
 name = "rama-tls"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -5637,7 +5644,7 @@ dependencies = [
 
 [[package]]
 name = "rama-tls-acme"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "base64 0.23.1",
  "parking_lot 0.13.0",
@@ -5653,7 +5660,7 @@ dependencies = [
 
 [[package]]
 name = "rama-tls-boring"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -5663,7 +5670,7 @@ dependencies = [
  "dial9",
  "dial9-trace-format",
  "flate2",
- "itertools 0.15.0",
+ "itertools 0.16.0",
  "moka",
  "parking_lot 0.13.0",
  "pin-project-lite",
@@ -5686,7 +5693,7 @@ dependencies = [
 
 [[package]]
 name = "rama-tls-rustls"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "dial9",
  "dial9-trace-format",
@@ -5708,7 +5715,7 @@ dependencies = [
 
 [[package]]
 name = "rama-tower"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "http",
  "http-body",
@@ -5722,7 +5729,7 @@ dependencies = [
 
 [[package]]
 name = "rama-ttrpc"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "bitflags 2.13.2",
@@ -5737,7 +5744,7 @@ dependencies = [
 
 [[package]]
 name = "rama-ttrpc-build"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -5750,7 +5757,7 @@ dependencies = [
 
 [[package]]
 name = "rama-ua"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "chacha20",
@@ -5775,7 +5782,7 @@ dependencies = [
 
 [[package]]
 name = "rama-udp"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "libc",
@@ -5790,7 +5797,7 @@ dependencies = [
 
 [[package]]
 name = "rama-unix"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "libc",
  "pin-project-lite",
@@ -5802,7 +5809,7 @@ dependencies = [
 
 [[package]]
 name = "rama-utils"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "ahash",
  "atomic-waker",
@@ -5829,7 +5836,7 @@ dependencies = [
 
 [[package]]
 name = "rama-ws"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "base64 0.23.1",
  "dial9-trace-format",
@@ -6218,9 +6225,9 @@ checksum = "b74b56ffa8bb2830709a538c2cbcae9aa062db0d2a42563bfb09bdaae44020eb"
 
 [[package]]
 name = "rustc-hash"
-version = "2.1.4"
+version = "2.1.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "ca420ddf5554e546a707e0ecb8bd311d505ee00b40982a7064b8bdc48aa59336"
+checksum = "2af34bff64b5830c0d8e220b4e63492bc310b6abc7a97cd7dd4e28899b98ffbf"
 
 [[package]]
 name = "rustc_version"
@@ -6326,15 +6333,6 @@ name = "ryu"
 version = "1.0.23"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
-
-[[package]]
-name = "same-file"
-version = "1.0.6"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "93fc1dc3aaa9bfed95e02e6eadabb4baf7e3078b0bd1b4d7b6b0b68378900502"
-dependencies = [
- "winapi-util",
-]
 
 [[package]]
 name = "schannel"
@@ -7274,9 +7272,9 @@ checksum = "8df9b6e13f2d32c91b9bd719c00d1958837bc7dec474d94952798cc8e69eeec3"
 
 [[package]]
 name = "tracing"
-version = "0.1.44"
+version = "0.1.45"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "63e71662fa4b2a2c3a26f570f037eb95bb1f85397f3cd8076caed2f026a6d100"
+checksum = "9261c4c33832b1ab2d4467efefbcb48b616461db0bc85dbbb398ef8058d71e77"
 dependencies = [
  "pin-project-lite",
  "tracing-attributes",
@@ -7285,9 +7283,9 @@ dependencies = [
 
 [[package]]
 name = "tracing-appender"
-version = "0.2.5"
+version = "0.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "050686193eb999b4bb3bc2acfa891a13da00f79734704c4b8b4ef1a10b368a3c"
+checksum = "56e3fe0775abb70cbc66b077673efaa6dcaaf562728ff553d61e82537737a554"
 dependencies = [
  "crossbeam-channel",
  "parking_lot 0.12.5",
@@ -7346,9 +7344,9 @@ dependencies = [
 
 [[package]]
 name = "tracing-serde"
-version = "0.2.0"
+version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "704b1aeb7be0d0a84fc9828cae51dab5970fee5088f83d1dd7ee6f6246fc6ff1"
+checksum = "9ce3ac3b993e76bff41d19cde2460435c03546dccdbf77255452bacf9e768bba"
 dependencies = [
  "serde",
  "tracing-core",
@@ -7356,9 +7354,9 @@ dependencies = [
 
 [[package]]
 name = "tracing-subscriber"
-version = "0.3.23"
+version = "0.3.24"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "cb7f578e5945fb242538965c2d0b04418d38ec25c79d160cd279bf0731c8d319"
+checksum = "9e98ad6ef3fc67ef03a0d0907ced80cb96de58862a9bcca4cb7b97405178c213"
 dependencies = [
  "matchers",
  "nu-ansi-term",
@@ -7416,9 +7414,9 @@ checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
 name = "trybuild"
-version = "1.0.127"
+version = "1.0.128"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4cffd62fb9c4de6cf29d1245b175a02a0e758731e63dec0eaaf25c5ad78fe259"
+checksum = "0bd7cc68bc02c186badf1590aeb00882eb8349d397f952517ffb4d2273d38db1"
 dependencies = [
  "dissimilar",
  "glob",
@@ -7617,7 +7615,7 @@ dependencies = [
 
 [[package]]
 name = "uuid1"
-version = "0.5.0"
+version = "0.5.1"
 dependencies = [
  "rama",
 ]
@@ -7674,16 +7672,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "6d9b2acfb050df409c972a37d3b8e08cdea3bddb0c09db9d53137e504cfabed0"
 dependencies = [
  "utf8parse",
-]
-
-[[package]]
-name = "walkdir"
-version = "2.5.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b42e295b7452c4604982280d8586001fcad9b8b201cac67bca9771e7a7475403"
-dependencies = [
- "same-file",
- "winapi-util",
 ]
 
 [[package]]
@@ -8249,41 +8237,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "windows-core"
-version = "0.100.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "803590c6856f51d15fa2e9fabe4f4703122c8737f72ef2741b4ac09d4c2192f5"
-dependencies = [
- "windows-implement",
- "windows-interface",
- "windows-link 0.100.0",
- "windows-result 0.100.0",
- "windows-strings 0.100.0",
-]
-
-[[package]]
-name = "windows-implement"
-version = "0.100.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "1bc1bc82e5a1b1a4d7255861b07881a0407b552f50a4d8543c0c7276fa96f6e8"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "windows-interface"
-version = "0.100.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b3f7005c3b757b9b82c2f40c0e71094ff1080adddaf3e8b6ce99b545d3c48796"
-dependencies = [
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
 name = "windows-link"
 version = "0.2.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -8308,17 +8261,8 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "12fbe4d85e19fcacc2735a3585205c4fb144b6a434db14d4c17919f2caca2ae7"
 dependencies = [
  "windows-link 0.101.0",
- "windows-result 0.101.0",
- "windows-strings 0.101.0",
-]
-
-[[package]]
-name = "windows-result"
-version = "0.100.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "44873a1ef61c85d5e2991db91fe656cfcf0731097e00dff1ac860f1cb3b752a0"
-dependencies = [
- "windows-link 0.100.0",
+ "windows-result",
+ "windows-strings",
 ]
 
 [[package]]
@@ -8328,15 +8272,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "a02baed928b12dbc90e3a37d1504af179d275e13427510f6bcded0607c9251a7"
 dependencies = [
  "windows-link 0.101.0",
-]
-
-[[package]]
-name = "windows-strings"
-version = "0.100.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a70b590c684f1d2854f74999896f7c0558f1bdde62f599088599e20ea1d2f60"
-dependencies = [
- "windows-link 0.100.0",
 ]
 
 [[package]]
@@ -8675,9 +8610,9 @@ dependencies = [
 
 [[package]]
 name = "zlib-rs"
-version = "0.6.9"
+version = "0.6.10"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "aa76918995d776d9dd34d371030be228d021137449771493d56e29f77e4148ac"
+checksum = "7e4ed0bf7436019eef56a2c8f4a7a7b420b63852ef94040b93a82877682feb14"
 
 [[package]]
 name = "zmij"

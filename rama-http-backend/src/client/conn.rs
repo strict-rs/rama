@@ -362,7 +362,7 @@ fn is_expected_http_connection_termination(err: &(dyn StdError + 'static)) -> bo
     })
 }
 
-fn log_connection_termination(err: &rama_http_core::Error) {
+pub(super) fn log_connection_termination(err: &rama_http_core::Error) {
     if is_expected_http_connection_termination(err) {
         tracing::trace!(error = ?err, "connection closed by peer / transport");
     } else {
@@ -816,14 +816,8 @@ where
                 server.service.name = %server_address,
             );
 
-            scope.spawn_task(
-                async move {
-                    if let Err(err) = conn.await {
-                        log_connection_termination(&err);
-                    }
-                }
-                .instrument(conn_span),
-            );
+            let driver =
+                super::DriverCompletion::spawn(&scope, &extensions, conn.instrument(conn_span));
 
             // A completed TLS handshake without ALPN does not prove HTTP/2 support.
             // There is no built-in deadline; a caller-supplied connector timeout
@@ -840,6 +834,7 @@ where
             // The pool admits by the streams actually open, as for HTTP/3.
             extensions.insert(sender.connection_admission());
             let svc = HttpClientService {
+                driver: Some(driver),
                 sender: SendRequest::Http2(sender),
                 extensions,
             };
@@ -867,16 +862,11 @@ where
                 server.service.name = %server_address,
             );
 
-            scope.spawn_task(
-                async move {
-                    if let Err(err) = conn.await {
-                        log_connection_termination(&err);
-                    }
-                }
-                .instrument(conn_span),
-            );
+            let driver =
+                super::DriverCompletion::spawn(&scope, &extensions, conn.instrument(conn_span));
 
             let svc = HttpClientService {
+                driver: Some(driver),
                 sender: SendRequest::Http1(Mutex::new(sender)),
                 extensions,
             };
@@ -934,17 +924,11 @@ where
         network.protocol.version = version_as_protocol_version(Version::HTTP_2),
     );
 
-    scope.spawn_task(
-        async move {
-            if let Err(err) = conn.await {
-                log_connection_termination(&err);
-            }
-        }
-        .instrument(conn_span),
-    );
+    let driver = super::DriverCompletion::spawn(&scope, &extensions, conn.instrument(conn_span));
 
     extensions.insert(sender.connection_admission());
     let svc = HttpClientService {
+        driver: Some(driver),
         sender: SendRequest::Http2(sender),
         extensions,
     };

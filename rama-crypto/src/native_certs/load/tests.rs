@@ -8,7 +8,7 @@ use std::{
 
 use super::*;
 use crate::{
-    native_certs::{Error, ErrorKind, bundled_root_certs, tests::TestDir},
+    native_certs::{ErrorKind, bundled_root_certs, tests::TestDir},
     pem::PemEncode as _,
 };
 
@@ -87,10 +87,7 @@ fn a_successful_empty_system_store_clears_live_roots() {
     assert!(empty.is_empty());
 
     fs::remove_file(&bundle).unwrap();
-    let error = refresh(&extra, bundled)
-        .unwrap_err()
-        .downcast::<Error>()
-        .unwrap();
+    let error = refresh(&extra, bundled).unwrap_err();
     assert!(matches!(
         error.kind,
         ErrorKind::Io { inner, .. }
@@ -284,9 +281,8 @@ fn an_unreadable_directory_fails_without_bundled_fallback() {
     let explicit = checked_load_paths(&system);
     restore_mode(&locked).unwrap();
 
-    let error = system_error.downcast::<Error>().unwrap();
     assert!(matches!(
-        error.kind,
+        system_error.kind,
         ErrorKind::Io { inner, .. } if inner.kind() == io::ErrorKind::PermissionDenied
     ));
     drop(fallback.unwrap_err());

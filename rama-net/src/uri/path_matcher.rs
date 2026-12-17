@@ -860,6 +860,14 @@ impl<T> PathRouter<T> {
         &mut self.full[position].value
     }
 
+    /// Consume the full-path registrations in matching order, retaining each
+    /// compiled pattern's options. Prefix registrations are discarded.
+    pub fn into_full_routes(self) -> impl Iterator<Item = (PathPattern, T)> {
+        self.full
+            .into_iter()
+            .map(|route| (route.pattern, route.value))
+    }
+
     /// Match `path` against the most specific full-path route its pattern
     /// matches; equally specific routes are tried in insertion order.
     #[must_use]

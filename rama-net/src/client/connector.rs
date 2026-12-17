@@ -12,11 +12,7 @@ use crate::{
 use rama_core::{
     error::{BoxError, BoxErrorExt as _, ErrorExt as _, ErrorList},
     extensions::Extensions,
-    futures::{
-        Stream, StreamExt as _,
-        stream::{BoxStream, FuturesUnordered},
-    },
-    telemetry::tracing,
+    futures::{Stream, stream::BoxStream},
 };
 use rama_macros::Extension;
 
@@ -137,63 +133,24 @@ where
     Fut: Future<Output = Result<C, BoxError>> + Send,
     C: Send,
 {
-    let max_in_flight = max_in_flight.max(1);
-
-    let dial = &dial;
-    let mut candidates = std::pin::pin!(candidates);
-    let mut in_flight = FuturesUnordered::new();
-    let mut candidates_done = false;
-    let mut failures = Failures::default();
-
-    enum Event<C> {
-        Candidate(Option<Result<SocketAddr, BoxError>>),
-        Dialed(Option<(SocketAddr, Result<C, BoxError>)>),
-    }
-
-    loop {
-        if candidates_done && in_flight.is_empty() {
-            break;
-        }
-
-        let event = if !candidates_done && in_flight.len() < max_in_flight {
-            if in_flight.is_empty() {
-                Event::Candidate(candidates.next().await)
-            } else {
-                tokio::select! {
-                    candidate = candidates.next() => Event::Candidate(candidate),
-                    dialed = in_flight.next() => Event::Dialed(dialed),
+    use super::{ConnectionRace, RaceAttemptFailure};
+    use std::num::NonZeroUsize;
+    let concurrency = NonZeroUsize::new(max_in_flight).unwrap_or(NonZeroUsize::MIN);
+    match ConnectionRace::new(candidates, concurrency, NonZeroUsize::MAX, dial).await {
+        Ok(winner) => Ok((winner.address, winner.connection)),
+        Err(failed) => {
+            let mut failures = Failures::default();
+            for failure in failed.receipt.failures {
+                match failure {
+                    RaceAttemptFailure::Resolution(error) => failures.push(None, error),
+                    RaceAttemptFailure::Dial { address, cause } => {
+                        failures.push(Some(address), cause)
+                    }
                 }
             }
-        } else {
-            Event::Dialed(in_flight.next().await)
-        };
-
-        match event {
-            Event::Candidate(Some(Ok(addr))) => {
-                tracing::trace!(%addr, "race connect: dial candidate");
-                in_flight.push(async move { (addr, dial(addr).await) });
-            }
-            Event::Candidate(Some(Err(err))) => {
-                tracing::debug!(error = %err, "race connect: candidate failed");
-                failures.push(None, err);
-            }
-            Event::Candidate(None) => {
-                tracing::trace!(in_flight = in_flight.len(), "race connect: candidates done");
-                candidates_done = true;
-            }
-            Event::Dialed(Some((addr, Ok(conn)))) => {
-                tracing::trace!(%addr, "race connect: connected");
-                return Ok((addr, conn));
-            }
-            Event::Dialed(Some((addr, Err(err)))) => {
-                tracing::debug!(%addr, error = %err, "race connect: dial failed");
-                failures.push(Some(addr), err);
-            }
-            Event::Dialed(None) => {}
+            Err(failures.into_error())
         }
     }
-
-    Err(failures.into_error())
 }
 
 /// Failures of a race, kept as they arrive and only wrapped once every

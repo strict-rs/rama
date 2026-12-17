@@ -19,7 +19,9 @@ use crate::client::EmptyDnsResolver;
 
 mod happy_eyeball;
 #[doc(inline)]
-pub use self::happy_eyeball::{HappyEyeballAddressResolver, HappyEyeballAddressResolverExt};
+pub use self::happy_eyeball::{
+    CandidateError, HappyEyeballAddressResolver, HappyEyeballAddressResolverExt,
+};
 
 mod overwrite;
 #[doc(inline)]

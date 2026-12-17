@@ -62,7 +62,9 @@ pub mod body;
 mod common;
 
 mod error;
-pub use self::error::{Error, Result};
+pub use self::error::{
+    Cause, Error, LengthMismatch, NotEof, ParserError, PastEof, Result, StateFailure,
+};
 
 pub mod h2;
 #[cfg(feature = "quic")]

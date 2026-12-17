@@ -70,7 +70,9 @@ mod load;
 #[doc(inline)]
 pub use changes::{NativeCertsChanges, NativeCertsWake};
 #[doc(inline)]
-pub use load::{load_validated_extra_certs, load_validated_native_certs};
+pub use load::{
+    load_validated_extra_certs, load_validated_native_certs, read_extra_roots, read_native_roots,
+};
 
 type SharedTrustAnchors = Arc<[CertificateDer<'static>]>;
 
@@ -277,21 +279,14 @@ impl CertificateResult {
     }
 
     #[cfg(any(windows, target_os = "macos"))]
-    fn os_source_error(
-        &mut self,
-        err: Box<dyn StdError + Send + Sync + 'static>,
-        context: &'static str,
-    ) {
+    fn os_source_error(&mut self, err: ErrorKind, context: &'static str) {
         self.source_error.get_or_insert(self.errors.len());
         self.os_error(err, context);
     }
 
     #[cfg(any(windows, target_os = "macos"))]
-    fn os_error(&mut self, err: Box<dyn StdError + Send + Sync + 'static>, context: &'static str) {
-        self.errors.push(Error {
-            context,
-            kind: ErrorKind::Os(err),
-        });
+    fn os_error(&mut self, err: ErrorKind, context: &'static str) {
+        self.errors.push(Error { context, kind: err });
     }
 }
 
@@ -543,6 +538,13 @@ impl StdError for Error {
             ErrorKind::Io { inner, .. } => inner,
             ErrorKind::Os(err) => &**err,
             ErrorKind::Pem(err) => err,
+            ErrorKind::InvalidAnchor(err) => err,
+            ErrorKind::TrailingData { .. } => return None,
+            ErrorKind::StoreIo(err) => err,
+            #[cfg(target_os = "macos")]
+            ErrorKind::Security(err) => err,
+            #[cfg(windows)]
+            ErrorKind::Windows { error, .. } => error,
         })
     }
 }
@@ -555,6 +557,13 @@ impl fmt::Display for Error {
             ErrorKind::Io { inner, path } => write!(f, "{inner} at '{}'", path.display()),
             ErrorKind::Os(err) => err.fmt(f),
             ErrorKind::Pem(err) => err.fmt(f),
+            ErrorKind::InvalidAnchor(err) => err.fmt(f),
+            ErrorKind::TrailingData { bytes } => write!(f, "{bytes} trailing bytes"),
+            ErrorKind::StoreIo(err) => err.fmt(f),
+            #[cfg(target_os = "macos")]
+            ErrorKind::Security(err) => err.fmt(f),
+            #[cfg(windows)]
+            ErrorKind::Windows { store, error, .. } => write!(f, "{store}: {error}"),
         }
     }
 }
@@ -574,6 +583,50 @@ pub enum ErrorKind {
     Os(Box<dyn StdError + Send + Sync + 'static>),
     /// A PEM parsing error.
     Pem(pem::Error),
+    /// The DER parser rejected an anchor.
+    InvalidAnchor(x509_parser::nom::Err<x509_parser::error::X509Error>),
+    /// Unconsumed bytes followed a complete certificate.
+    TrailingData { bytes: usize },
+    /// An I/O failure reading a store without a filesystem path.
+    StoreIo(io::Error),
+    /// The native trust settings service failed.
+    #[cfg(target_os = "macos")]
+    Security(security_framework::base::Error),
+    /// The Windows store or an entry could not be inspected.
+    #[cfg(windows)]
+    Windows {
+        store: &'static str,
+        operation: WindowsOperation,
+        error: io::Error,
+    },
+}
+
+#[cfg(windows)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// Operation reported by the Windows certificate store.
+pub enum WindowsOperation {
+    /// Open a root store.
+    Open,
+    /// Query certificate validity.
+    Validity,
+    /// Query enhanced key usage.
+    Usage,
+}
+
+#[cfg(target_os = "macos")]
+impl From<security_framework::base::Error> for ErrorKind {
+    fn from(error: security_framework::base::Error) -> Self {
+        Self::Security(error)
+    }
+}
+
+impl From<io::Error> for Error {
+    fn from(error: io::Error) -> Self {
+        Self {
+            context: "read native trust store",
+            kind: ErrorKind::StoreIo(error),
+        }
+    }
 }
 
 const ENV_CERT_FILE: &str = "SSL_CERT_FILE";

@@ -32,7 +32,9 @@ use tokio::time::Instant;
 use std::sync::atomic::{AtomicU16, AtomicUsize};
 
 use super::{
-    in_flight::{Abandoned, InFlight, coalesced_stream, leading_dot_refusal},
+    in_flight::{
+        Abandoned, Record, RecordFlights as InFlight, coalesced_stream, leading_dot_refusal,
+    },
     limit::{DnsTimeoutError, Limits, LookupLimit, deadline_after},
     resolver::{
         DnsAddressResolver, DnsCnameResolver, DnsResolver, DnsServiceBindingResolver,
@@ -285,7 +287,7 @@ impl WindowsDnsResolver {
         lookup: impl FnOnce(Domain, Instant, Duration) -> S + Send + 'static,
     ) -> impl Stream<Item = Result<T, BoxError>> + Send + '_
     where
-        T: Clone + Send + Sync + 'static,
+        T: Record + Clone + Send + Sync + 'static,
         S: Stream<Item = Result<T, BoxError>> + Send + 'static,
     {
         if let Some(err) = leading_dot_refusal(&domain) {
@@ -295,7 +297,7 @@ impl WindowsDnsResolver {
         // the name goes out without its root dot: `x` and `x.` are one query
         let key = (domain.clone(), rrtype);
         Either::Right(coalesced_stream(
-            self.in_flight.clone(),
+            T::flights(&self.in_flight).clone(),
             key,
             timeout,
             move || {
@@ -474,7 +476,7 @@ impl DnsServiceBindingResolver for WindowsDnsResolver {
 impl DnsResolver for WindowsDnsResolver {}
 
 /// An address type, looked up as A or AAAA records.
-trait HostAddress: fmt::Debug + Clone + Send + Sync + 'static {
+trait HostAddress: Record + fmt::Debug + Clone + Send + Sync + 'static {
     const RRTYPE: u16;
     const PARSER: RecordParser<Self>;
 
@@ -3371,7 +3373,7 @@ mod tests {
         let fake = Arc::new(FakeDnsBackend::new());
         let backend = fake.clone();
         let stream = coalesced_stream(
-            InFlight::new(Abandoned::Cancel),
+            crate::client::in_flight::InFlight::new(Abandoned::Cancel),
             (Domain::example(), ffi::DNS_TYPE_A),
             Duration::from_secs(30),
             move || {

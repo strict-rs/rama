@@ -1,8 +1,5 @@
 use core::net::IpAddr;
-use rama_core::{
-    error::{BoxError, BoxErrorExt as _},
-    extensions::Extension,
-};
+use rama_core::{error::BoxError, extensions::Extension};
 
 use crate::address::ip::IntoCanonicalIpAddr as _;
 
@@ -47,21 +44,52 @@ pub enum ConnectIpMode {
     Ipv6,
 }
 
+/// An address rejected before dialing, including its canonical wire address.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AddressFamilyRefusal {
+    /// Requested destination.
+    pub address: IpAddr,
+    /// Wire address after canonicalizing mapped IPv6.
+    pub canonical: IpAddr,
+    /// Policy that rejected the address.
+    pub mode: ConnectIpMode,
+}
+
+impl core::fmt::Display for AddressFamilyRefusal {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self.canonical {
+            IpAddr::V4(_) => "IPv4 address is not allowed",
+            IpAddr::V6(_) => "IPv6 address is not allowed",
+        })
+    }
+}
+
+impl core::error::Error for AddressFamilyRefusal {}
+
 impl ConnectIpMode {
     /// Validate the destination's wire family and return its canonical address.
     ///
     /// Shared by IP-literal connectors and DNS address selection. Mapped IPv6
     /// addresses become IPv4 before applying the connection policy.
     pub fn validate_ip(self, ip: IpAddr) -> Result<IpAddr, BoxError> {
-        let ip = ip.into_canonical_ip_addr();
-        match (ip, self) {
-            (IpAddr::V4(_), Self::Ipv6) => {
-                Err(BoxError::from_static_str("IPv4 address is not allowed"))
+        self.check_address(ip).map_err(Into::into)
+    }
+
+    /// Check the canonical address against the connection policy.
+    ///
+    /// # Errors
+    /// Returns both representations of a disallowed address.
+    pub fn check_address(self, address: IpAddr) -> Result<IpAddr, AddressFamilyRefusal> {
+        let canonical = address.into_canonical_ip_addr();
+        match (canonical, self) {
+            (IpAddr::V4(_), Self::Ipv6) | (IpAddr::V6(_), Self::Ipv4) => {
+                Err(AddressFamilyRefusal {
+                    address,
+                    canonical,
+                    mode: self,
+                })
             }
-            (IpAddr::V6(_), Self::Ipv4) => {
-                Err(BoxError::from_static_str("IPv6 address is not allowed"))
-            }
-            _ => Ok(ip),
+            _ => Ok(canonical),
         }
     }
 }

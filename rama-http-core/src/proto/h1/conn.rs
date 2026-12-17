@@ -613,7 +613,7 @@ where
                     Poll::Ready(Err(e)) => {
                         trace!("maybe_notify; read_from_io error: {}", e);
                         self.state.close();
-                        self.state.error = Some(crate::Error::new_io(e));
+                        self.record_error(crate::Error::new_io(e));
                     }
                 }
             }
@@ -730,7 +730,7 @@ where
                 Some(encoder)
             }
             Err(err) => {
-                self.state.error = Some(err);
+                self.record_error(err);
                 self.state.writing = Writing::Closed;
                 None
             }
@@ -797,7 +797,8 @@ where
                     Err(past_eof) => {
                         // The declared length is all the peer reads: the connection cannot go on.
                         self.state.writing = Writing::Closed;
-                        return Err(crate::Error::new_body_write_aborted().with(past_eof));
+                        return Err(crate::Error::new_body_write_aborted()
+                            .with(crate::Cause::Length(crate::LengthMismatch::Long(past_eof))));
                     }
                 }
 
@@ -856,7 +857,9 @@ where
                 Ok(false) => Writing::Closed,
                 Err(mismatch) => {
                     self.state.writing = Writing::Closed;
-                    return Err(crate::Error::new_body_write_aborted().with(mismatch));
+                    return Err(
+                        crate::Error::new_body_write_aborted().with(crate::Cause::Length(mismatch))
+                    );
                 }
             },
             Writing::Closed | Writing::KeepAlive | Writing::Init => {
@@ -892,7 +895,8 @@ where
             }
             Err(not_eof) => {
                 self.state.writing = Writing::Closed;
-                Err(crate::Error::new_body_write_aborted().with(not_eof))
+                Err(crate::Error::new_body_write_aborted()
+                    .with(crate::Cause::Length(crate::LengthMismatch::Short(not_eof))))
             }
         }
     }
@@ -912,7 +916,7 @@ where
                 // rejected, even when the whole head was already read.
                 self.state.read_abandoned = true;
                 self.write_head(msg, None);
-                self.state.error = Some(err);
+                self.record_error(err);
                 return Ok(());
             }
         } else if err.is_parse() {
@@ -1007,6 +1011,13 @@ where
             trace!("disable_keep_alive; in-progress connection");
             self.state.disable_keep_alive();
         }
+    }
+
+    fn record_error(&mut self, error: crate::Error) {
+        self.state.error = Some(match self.state.error.take() {
+            Some(previous) => error.after(previous),
+            None => error,
+        });
     }
 
     pub(crate) fn take_error(&mut self) -> crate::Result<()> {

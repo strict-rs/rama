@@ -30,8 +30,8 @@ pub use self::hickory::HickoryDnsResolver;
 mod tokio;
 #[doc(inline)]
 pub use self::tokio::{
-    TokioDnsCnameUnsupportedError, TokioDnsResolver, TokioDnsServiceBindingUnsupportedError,
-    TokioDnsTxtUnsupportedError,
+    HostLookupError, HostLookupFailure, TokioDnsCnameUnsupportedError, TokioDnsResolver,
+    TokioDnsServiceBindingUnsupportedError, TokioDnsTxtUnsupportedError,
 };
 
 #[cfg(target_vendor = "apple")]

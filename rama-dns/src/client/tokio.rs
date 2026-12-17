@@ -2,22 +2,20 @@ use crate::client::resolver::ServiceBindingRecord;
 use std::{
     fmt,
     net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs as _},
+    sync::Arc,
     time::Duration,
 };
 
 use rama_core::{
-    error::{BoxError, ErrorExt as _},
-    futures::{Stream, StreamExt as _, async_stream::stream_fn, future::Either, stream},
+    error::BoxError,
+    futures::{Stream, StreamExt as _, async_stream::stream_fn, stream},
     telemetry::tracing,
 };
 use rama_net::address::Domain;
-use rama_utils::{
-    macros::{error::static_str_error, generate_set_and_with},
-    str::arcstr::ArcStr,
-};
+use rama_utils::macros::{error::static_str_error, generate_set_and_with};
 
 use super::{
-    in_flight::{InFlight, coalesced_stream, leading_dot_refusal},
+    in_flight::{FlightError, InFlight},
     limit::{DnsTimeoutError, Limits, LookupLimit, deadline_after},
     resolver::{
         DnsAddressResolver, DnsCnameResolver, DnsResolver, DnsServiceBindingResolver,
@@ -40,7 +38,7 @@ pub struct TokioDnsResolver {
     timeout: Duration,
     limit: LookupLimit,
     // rooted flag: `Domain` equality ignores the trailing dot getaddrinfo honours
-    in_flight: InFlight<(Domain, bool)>,
+    in_flight: InFlight<(Domain, bool), Result<Vec<IpAddr>, HostLookupFailure>>,
 }
 
 /// Each call asks for A and AAAA at once.
@@ -131,21 +129,40 @@ impl TokioDnsResolver {
         }
     }
 
-    fn lookup_addresses(
+    /// Resolve both wire families in one coalesced host lookup. Each observer
+    /// receives the original domain and the same native failure, if any.
+    pub fn lookup_addresses(
         &self,
         domain: Domain,
-    ) -> impl Stream<Item = Result<IpAddr, BoxError>> + Send {
-        if let Some(err) = leading_dot_refusal(&domain) {
-            return Either::Left(stream::once(std::future::ready(Err(err))));
-        }
+    ) -> impl Stream<Item = Result<IpAddr, HostLookupError>> + Send + use<> {
         let (timeout, limit) = (self.timeout, self.limit.clone());
         let key = (domain.clone(), domain.is_fqdn());
-        Either::Right(coalesced_stream(
-            self.in_flight.clone(),
-            key,
-            timeout,
-            move || lookup_host_stream(domain, timeout, limit),
-        ))
+        let flights = self.in_flight.clone();
+        stream_fn(async move |mut yielder| {
+            let cause = if domain.strip_leading_dot().is_some() {
+                HostLookupFailure::LeadingDot
+            } else {
+                match flights
+                    .run(key, timeout, || lookup_host(domain.clone(), timeout, limit))
+                    .await
+                {
+                    Ok(answer) => match answer.as_ref() {
+                        Ok(addresses) => {
+                            for &address in addresses {
+                                yielder.yield_item(Ok(address)).await;
+                            }
+                            return;
+                        }
+                        Err(failure) => failure.clone(),
+                    },
+                    Err(FlightError::Timeout(error)) => HostLookupFailure::Timeout(error),
+                    Err(FlightError::Ended) => HostLookupFailure::Interrupted,
+                }
+            };
+            yielder
+                .yield_item(Err(HostLookupError { domain, cause }))
+                .await;
+        })
     }
 }
 
@@ -160,7 +177,7 @@ impl DnsAddressResolver for TokioDnsResolver {
             std::future::ready(match result {
                 Ok(IpAddr::V4(addr)) => Some(Ok(addr)),
                 Ok(IpAddr::V6(_)) => None,
-                Err(err) => Some(Err(err)),
+                Err(err) => Some(Err(err.into_resolver_error())),
             })
         })
     }
@@ -173,7 +190,7 @@ impl DnsAddressResolver for TokioDnsResolver {
             std::future::ready(match result {
                 Ok(IpAddr::V6(addr)) => Some(Ok(addr)),
                 Ok(IpAddr::V4(_)) => None,
-                Err(err) => Some(Err(err)),
+                Err(err) => Some(Err(err.into_resolver_error())),
             })
         })
     }
@@ -225,70 +242,87 @@ impl DnsServiceBindingResolver for TokioDnsResolver {
 
 impl DnsResolver for TokioDnsResolver {}
 
-fn lookup_host_stream(
+async fn lookup_host(
     domain: Domain,
     timeout: Duration,
     limit: LookupLimit,
-) -> impl Stream<Item = Result<IpAddr, BoxError>> + Send {
-    stream_fn(async move |mut yielder| {
-        tracing::debug!(?timeout, %domain, "dns::tokio: getaddrinfo");
+) -> Result<Vec<IpAddr>, HostLookupFailure> {
+    tracing::debug!(?timeout, %domain, "dns::tokio: getaddrinfo");
+    let deadline = deadline_after(timeout);
+    let task = limit.spawn_blocking(deadline, move |budget| {
+        (!budget.is_zero()).then(|| {
+            (domain.as_str(), 0)
+                .to_socket_addrs()
+                .map(|addrs| addrs.map(|addr| addr.ip()).collect())
+        })
+    });
+    let lookup = async move { tokio::time::timeout_at(deadline, task.await?).await.ok() };
+    match lookup.await {
+        Some(Ok(Some(result))) => result.map_err(|err| HostLookupFailure::Io(Arc::new(err))),
+        Some(Err(err)) => Err(HostLookupFailure::Join(Arc::new(err))),
+        Some(Ok(None)) | None => Err(HostLookupFailure::Timeout(DnsTimeoutError::new(timeout))),
+    }
+}
 
-        let deadline = deadline_after(timeout);
-        let task = limit.spawn_blocking(deadline, move |budget| {
-            // `None`: the caller already gave up
-            (!budget.is_zero()).then(|| {
-                (domain.as_str(), 0)
-                    .to_socket_addrs()
-                    .map(|addrs| addrs.map(|addr| addr.ip()).collect::<Vec<_>>())
-            })
-        });
-        let lookup = async move { tokio::time::timeout_at(deadline, task.await?).await.ok() };
+/// The host and the stage that failed during a portable lookup.
+#[derive(Debug, Clone)]
+pub struct HostLookupError {
+    /// Requested name including the original rooting convention.
+    pub domain: Domain,
+    /// Typed failure of the shared operation.
+    pub cause: HostLookupFailure,
+}
 
-        match lookup.await {
-            Some(Ok(Some(Ok(addrs)))) => {
-                for addr in addrs {
-                    yielder.yield_item(Ok(addr)).await;
-                }
-            }
-            Some(Ok(Some(Err(err)))) => {
-                yielder
-                    .yield_item(Err(TokioDnsResolverError::message(format!(
-                        "tokio dns getaddrinfo failed: {err}"
-                    ))
-                    .into()))
-                    .await;
-            }
-            Some(Err(err)) => {
-                yielder
-                    .yield_item(Err(err.context("tokio dns lookup task failed")))
-                    .await;
-            }
-            Some(Ok(None)) | None => {
-                tracing::debug!(?timeout, "dns::tokio: lookup timed out");
-                yielder
-                    .yield_item(Err(DnsTimeoutError::new(timeout).into()))
-                    .await;
-            }
+/// Failures of host lookup admission, execution, and observation.
+#[derive(Debug, Clone)]
+pub enum HostLookupFailure {
+    /// The name starts with a dot.
+    LeadingDot,
+    /// The operating system rejected the lookup.
+    Io(Arc<std::io::Error>),
+    /// The blocking worker failed.
+    Join(Arc<tokio::task::JoinError>),
+    /// The caller or shared lookup exhausted its budget.
+    Timeout(DnsTimeoutError),
+    /// The runtime ended the lookup before it could publish an answer.
+    Interrupted,
+}
+
+impl HostLookupError {
+    fn into_resolver_error(self) -> BoxError {
+        match self.cause {
+            HostLookupFailure::Timeout(timeout) => timeout.into(),
+            _ => self.into(),
         }
-    })
-}
-
-#[derive(Debug)]
-struct TokioDnsResolverError(ArcStr);
-
-impl TokioDnsResolverError {
-    fn message(message: impl Into<ArcStr>) -> Self {
-        Self(message.into())
     }
 }
 
-impl fmt::Display for TokioDnsResolverError {
+impl fmt::Display for HostLookupError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
+        match &self.cause {
+            HostLookupFailure::LeadingDot => f.write_str("dns query name starts with a dot"),
+            HostLookupFailure::Io(error) => {
+                write!(f, "getaddrinfo failed for {}: {error}", self.domain)
+            }
+            HostLookupFailure::Join(error) => {
+                write!(f, "lookup task failed for {}: {error}", self.domain)
+            }
+            HostLookupFailure::Timeout(timeout) => timeout.fmt(f),
+            HostLookupFailure::Interrupted => f.write_str("dns lookup ended without an answer"),
+        }
     }
 }
 
-impl std::error::Error for TokioDnsResolverError {}
+impl std::error::Error for HostLookupError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match &self.cause {
+            HostLookupFailure::Io(error) => Some(error.as_ref()),
+            HostLookupFailure::Join(error) => Some(error.as_ref()),
+            HostLookupFailure::Timeout(timeout) => Some(timeout),
+            HostLookupFailure::LeadingDot | HostLookupFailure::Interrupted => None,
+        }
+    }
+}
 
 static_str_error! {
     #[doc = "Tokio DNS resolver does not support TXT lookups"]

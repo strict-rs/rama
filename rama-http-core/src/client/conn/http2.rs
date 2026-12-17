@@ -206,7 +206,7 @@ where
             return Either::Left(Box::pin(async move {
                 if peer_settings.await_settings().await.is_none() {
                     return Err(
-                        crate::Error::new_canceled().with("connection closed before peer SETTINGS")
+                        crate::Error::new_canceled().with(crate::StateFailure::MissingSettings)
                     );
                 }
                 response(dispatch.send(req)).await
@@ -234,7 +234,7 @@ where
                 if peer_settings.await_settings().await.is_none() {
                     return Err(TrySendError {
                         error: crate::Error::new_canceled()
-                            .with("connection closed before peer SETTINGS"),
+                            .with(crate::StateFailure::MissingSettings),
                         message: Some(req),
                     });
                 }
@@ -252,7 +252,7 @@ fn response<B>(
 ) -> impl Future<Output = crate::Result<Response<IncomingBody>>> {
     let sent = sent.map_err(|_req| {
         debug!("connection was not ready");
-        crate::Error::new_canceled().with("connection was not ready")
+        crate::Error::new_canceled().with(crate::StateFailure::NotReady)
     });
     async move {
         match sent?.await {
@@ -276,7 +276,7 @@ async fn try_response<B>(
         },
         Err(req) => {
             debug!("connection was not ready");
-            let error = crate::Error::new_canceled().with("connection was not ready");
+            let error = crate::Error::new_canceled().with(crate::StateFailure::NotReady);
             Err(TrySendError {
                 error,
                 message: Some(req),

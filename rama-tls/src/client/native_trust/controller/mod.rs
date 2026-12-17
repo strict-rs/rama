@@ -15,7 +15,7 @@ use arc_swap::ArcSwap;
 use parking_lot::Mutex;
 use rama_core::{error::BoxError, futures::stream::BoxStream, telemetry::tracing::warn};
 use rama_crypto::{
-    native_certs::{load_validated_extra_certs, load_validated_native_certs},
+    native_certs::{Error as NativeTrustError, read_extra_roots, read_native_roots},
     pki_types::CertificateDer,
 };
 
@@ -65,7 +65,7 @@ struct PublishedTrust {
 
 struct RefreshFailure {
     retry_at: Instant,
-    error: Arc<dyn Error + Send + Sync>,
+    error: Arc<NativeTrustError>,
 }
 
 impl PublishedTrust {
@@ -106,8 +106,8 @@ struct ReloadState {
     flight: Option<Arc<RefreshFlight>>,
 }
 
-type LoadNativeTrust = Result<(Vec<CertificateDer<'static>>, bool), BoxError>;
-type RefreshResult = Result<TrustAnchors, Arc<dyn Error + Send + Sync>>;
+type LoadNativeTrust = Result<(Vec<CertificateDer<'static>>, bool), NativeTrustError>;
+type RefreshResult = Result<TrustAnchors, Arc<NativeTrustError>>;
 
 struct RefreshFlight {
     completion: flume::Receiver<Infallible>,
@@ -131,7 +131,7 @@ impl RefreshFlight {
 fn cached_after_failure(
     current: Option<&CheckedSnapshot>,
     max_age: Option<Duration>,
-    error: &Arc<dyn Error + Send + Sync>,
+    error: &Arc<NativeTrustError>,
 ) -> Result<TrustAnchors, BoxError> {
     match current {
         Some(current) if current.is_fresh(max_age) => Ok(current.snapshot.clone()),
@@ -178,7 +178,7 @@ impl RefreshJob {
 
     fn publish(
         &self,
-        loaded: Result<(TrustAnchors, bool), BoxError>,
+        loaded: Result<(TrustAnchors, bool), NativeTrustError>,
         max_age: Option<Duration>,
     ) -> Result<TrustAnchors, BoxError> {
         let mut state = self.reload.0.reload.lock();
@@ -199,7 +199,7 @@ impl RefreshJob {
                 Ok(snapshot)
             }
             Err(error) => {
-                let error: Arc<dyn Error + Send + Sync> = Arc::from(error);
+                let error = Arc::new(error);
                 self.reload.0.published.store(Arc::new(PublishedTrust {
                     current: self.current.clone(),
                     failure: Some(RefreshFailure {
@@ -346,9 +346,9 @@ impl NativeTrustReload {
     /// Construct a loader for this trust policy.
     fn loader(&self) -> fn(bool) -> LoadNativeTrust {
         match self.0.scope {
-            NativeTrustScope::Full => load_validated_native_certs,
+            NativeTrustScope::Full => read_native_roots,
             NativeTrustScope::PlatformExtras => {
-                |_| load_validated_extra_certs().map(|anchors| (anchors, false))
+                |_| read_extra_roots().map(|anchors| (anchors, false))
             }
         }
     }
@@ -463,7 +463,14 @@ impl Hash for NativeTrustReload {
 /// The native trust store could not be read before a handshake that required
 /// fresh trust anchors.
 #[derive(Debug)]
-pub struct NativeTrustRefreshError(Arc<dyn Error + Send + Sync>);
+pub struct NativeTrustRefreshError(Arc<NativeTrustError>);
+
+impl NativeTrustRefreshError {
+    /// The original failure shared by all callers of this refresh.
+    pub fn cause_ref(&self) -> &NativeTrustError {
+        &self.0
+    }
+}
 
 impl fmt::Display for NativeTrustRefreshError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

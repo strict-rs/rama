@@ -17,10 +17,15 @@ mod error;
 pub use error::{ConnectionError, ConnectionErrorDomain, ConnectionErrorKind};
 
 mod connector;
+mod race;
 #[doc(inline)]
 pub use connector::{
     AddressCandidates, ConnectorTarget, ConnectorTargetStream, ConnectorTransportProtocol,
     race_connect,
+};
+pub use race::{
+    ConnectionRace, ConnectionRaceFailure, ConnectionRaceReceipt, RaceAttemptFailure,
+    RaceCancellation, RaceCandidates, RaceConnected,
 };
 
 mod abortable;

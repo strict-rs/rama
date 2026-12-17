@@ -27,15 +27,15 @@ pub(crate) struct EncodedBuf<B> {
 }
 
 #[derive(Debug)]
-pub(crate) struct NotEof(u64);
+pub struct NotEof(pub u64);
 
 /// A body chunk past the declared `Content-Length`, by this many bytes: none of it is sent.
 #[derive(Debug)]
-pub(crate) struct PastEof(u64);
+pub struct PastEof(pub u64);
 
 /// Why a body written against a declared `Content-Length` cannot end as declared.
 #[derive(Debug)]
-pub(crate) enum LengthMismatch {
+pub enum LengthMismatch {
     Short(NotEof),
     Long(PastEof),
 }

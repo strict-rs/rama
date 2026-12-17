@@ -67,7 +67,7 @@ type ConnDropRef = mpsc::Sender<Infallible>;
 
 ///// A oneshot channel watches the `Connection` task, and when it completes,
 ///// the "dispatch" task will be notified and can shutdown sooner.
-type ConnEof = oneshot::Receiver<Infallible>;
+type ConnEof = oneshot::Receiver<crate::Result<()>>;
 
 // Our defaults are chosen for the "majority" case, which usually are not
 // resource constrained, and so the spec default of 64kb can be too limiting
@@ -290,7 +290,7 @@ where
     let scope = match weak_scope.try_hold() {
         Ok(scope) => scope,
         Err(refused) => {
-            return Err(crate::Error::new_closed().with(refused));
+            return Err(crate::Error::new_closed().with(crate::Cause::ScopeClosed(refused)));
         }
     };
     scope.into_spawn_task(
@@ -395,7 +395,7 @@ where
     B: StreamingBody<Data: Send + 'static, Error: Into<BoxError>> + Send + 'static + Unpin,
     T: AsyncRead + AsyncWrite + Unpin + Send + ExtensionsRef,
 {
-    type Output = Result<(), ()>;
+    type Output = crate::Result<()>;
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let mut this = self.project();
@@ -407,13 +407,14 @@ where
         if polled.is_ready() {
             *this.is_terminated = true;
         }
-        polled.map_err(|_e| {
-            // GoAway(NO_ERROR) is a clean graceful shutdown — not a real error.
-            if _e.is_go_away() && _e.reason() == Some(crate::h2::Reason::NO_ERROR) {
+        polled.map(|result| match result {
+            Err(error)
+                if error.is_go_away() && error.reason() == Some(crate::h2::Reason::NO_ERROR) =>
+            {
                 trace!("connection closed gracefully (GoAway NO_ERROR)");
-            } else {
-                debug!("connection error: {_e:?}");
+                Ok(())
             }
+            other => other.map_err(crate::Error::new_h2),
         })
     }
 }
@@ -447,7 +448,7 @@ pin_project! {
         #[pin]
         drop_rx: Receiver<Infallible>,
         #[pin]
-        cancel_tx: Option<oneshot::Sender<Infallible>>,
+        cancel_tx: Option<oneshot::Sender<crate::Result<()>>>,
         #[pin]
         conn: ConnMapErr<T, B>,
         // Dropped with the task: the transport has ended.
@@ -472,7 +473,7 @@ where
     fn new(
         conn: ConnMapErr<T, B>,
         drop_rx: Receiver<Infallible>,
-        cancel_tx: oneshot::Sender<Infallible>,
+        cancel_tx: oneshot::Sender<crate::Result<()>>,
         transport_end: Option<CancelOnDrop>,
     ) -> Self {
         Self {
@@ -494,8 +495,14 @@ where
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let mut this = self.project();
 
-        if !this.conn.is_terminated() && Pin::new(&mut this.conn).poll(cx).is_ready() {
-            // ok or err, the `conn` has finished.
+        if !this.conn.is_terminated()
+            && let Poll::Ready(result) = Pin::new(&mut this.conn).poll(cx)
+        {
+            if let Some(completion) = this.cancel_tx.take()
+                && let Err(Err(error)) = completion.send(result)
+            {
+                debug!(%error, "HTTP/2 transport failed after dispatcher exit");
+            }
             return Poll::Ready(());
         }
 
@@ -640,6 +647,7 @@ pin_project! {
         #[pin]
         ping: Option<Recorder>,
         cancel_rx: Option<oneshot::Receiver<()>>,
+        upload_error: Option<oneshot::Sender<crate::Error>>,
     }
 }
 
@@ -689,8 +697,13 @@ where
 
         match Pin::new(&mut this.pipe).poll(cx) {
             Poll::Ready(result) => {
-                if let Err(_e) = result {
-                    debug!("client request body error: {_e:?}");
+                if let Err(error) = result {
+                    debug!("client request body error: {error:?}");
+                    if error.is_user()
+                        && let Some(upload) = this.upload_error.take()
+                    {
+                        _ = upload.send(error);
+                    }
                 }
 
                 if let Some(conn_drop_ref) = this.conn_drop_ref.take() {
@@ -730,6 +743,7 @@ where
         // reset the stream when the client cancels the request.
         let (cancel_tx, cancel_rx) = oneshot::channel::<()>();
 
+        let mut upload_error = None;
         let send_stream = if !f.is_connect {
             if !f.eos {
                 let mut pipe =
@@ -738,8 +752,17 @@ where
                 // eagerly see if the body pipe is ready and
                 // can thus skip allocating in the executor
                 match Pin::new(&mut pipe).poll(cx) {
+                    Poll::Ready(Err(error)) if error.is_user() => {
+                        f.cb.send(Err(TrySendError {
+                            error,
+                            message: None,
+                        }));
+                        return;
+                    }
                     Poll::Ready(_) => (),
                     Poll::Pending => {
+                        let (upload_tx, upload_rx) = oneshot::channel();
+                        upload_error = Some(upload_rx);
                         let conn_drop_ref = self.conn_drop_ref.clone();
                         // keep the ping recorder's knowledge of an
                         // "open stream" alive while this body is
@@ -748,6 +771,7 @@ where
 
                         let pipe = PipeMap {
                             pipe,
+                            upload_error: Some(upload_tx),
                             conn_drop_ref: Some(conn_drop_ref),
                             ping: Some(ping),
                             cancel_rx: Some(cancel_rx),
@@ -791,6 +815,7 @@ where
             send_when: SendWhen {
                 when: ResponseFutMap {
                     fut: f.fut,
+                    upload_error,
                     is_head: f.is_head,
                     ping: Some(ping),
                     send_stream: Some(send_stream),
@@ -827,6 +852,7 @@ pin_project! {
     {
         #[pin]
         fut: ResponseFuture,
+        upload_error: Option<oneshot::Receiver<crate::Error>>,
         is_head: bool,
         #[pin]
         ping: Option<Recorder>,
@@ -863,6 +889,15 @@ where
     fn poll(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Self::Output> {
         let mut this = self.as_mut().project();
 
+        // A local upload failure can trigger a stream reset. Preserve its
+        // specific cause instead of reporting the reset as a peer failure.
+        if let Some(upload) = this.upload_error.as_mut() {
+            match Pin::new(upload).poll(cx) {
+                Poll::Ready(Ok(error)) => return Poll::Ready(Err((error, None))),
+                Poll::Ready(Err(_)) => *this.upload_error = None,
+                Poll::Pending => {}
+            }
+        }
         let result = ready!(this.fut.poll(cx));
 
         let Some((ping, send_stream)) = this.ping.take().zip(this.send_stream.take()) else {
@@ -1054,9 +1089,13 @@ where
                 }
 
                 Poll::Pending => {
-                    let Err(_conn_is_eof) = ready!(Pin::new(&mut self.conn_eof).poll(cx));
+                    let terminal = ready!(Pin::new(&mut self.conn_eof).poll(cx));
                     trace!("connection task is closed, closing dispatch task");
-                    return Poll::Ready(Ok(Dispatched::Shutdown));
+                    self.ping.ensure_not_timed_out()?;
+                    return Poll::Ready(match terminal {
+                        Ok(result) => result.map(|()| Dispatched::Shutdown),
+                        Err(_canceled) => Err(crate::client::dispatch::dispatch_gone()),
+                    });
                 }
             }
         }

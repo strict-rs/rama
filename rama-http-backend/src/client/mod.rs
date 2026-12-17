@@ -1,6 +1,8 @@
 //! Rama HTTP client module,
 
+mod driver;
 mod svc;
+pub use driver::{DriverCompletion, DriverTermination};
 #[doc(inline)]
 pub use svc::HttpClientService;
 pub(crate) use svc::SendAttempts;

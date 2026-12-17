@@ -67,8 +67,17 @@ impl<Body: fmt::Debug> fmt::Debug for SendRequest<Body> {
 /// Internal http sender used to send the actual requests.
 #[derive(ExtensionsRef)]
 pub struct HttpClientService<Body> {
+    pub(super) driver: Option<super::DriverCompletion>,
     pub(super) sender: SendRequest<Body>,
     pub(super) extensions: Extensions,
+}
+
+impl<B> HttpClientService<B> {
+    /// Observe the scoped HTTP/1 or HTTP/2 driver after releasing this service.
+    /// HTTP/3 uses the QUIC connection lifecycle.
+    pub fn driver_completion(&self) -> Option<super::DriverCompletion> {
+        self.driver.clone()
+    }
 }
 
 /// Counts the attempts to send one logical request (all hops a middleware
@@ -439,6 +448,7 @@ impl<Body> HttpClientService<Body> {
             mark_broken(&driver_extensions);
         });
         Ok(Self {
+            driver: None,
             sender: SendRequest::Http3(sender),
             extensions,
         })
@@ -574,6 +584,7 @@ mod tests {
                 extensions.insert(route);
             }
             let service = HttpClientService {
+                driver: None,
                 sender: SendRequest::Http1(Mutex::new(sender)),
                 extensions,
             };
@@ -629,6 +640,7 @@ mod tests {
         tokio::spawn(async move { drop(connection.await) });
         (
             HttpClientService {
+                driver: None,
                 sender: SendRequest::Http1(Mutex::new(sender)),
                 extensions: Extensions::new(),
             },
@@ -743,6 +755,7 @@ mod tests {
                     .unwrap();
             let connection = tokio::spawn(async move { drop(connection.await) });
             let service = HttpClientService {
+                driver: None,
                 sender: SendRequest::Http2(sender),
                 extensions: Extensions::new(),
             };
@@ -835,6 +848,7 @@ mod tests {
             .unwrap();
         let connection = tokio::spawn(async move { drop(connection.await) });
         let service = HttpClientService {
+            driver: None,
             sender: SendRequest::Http2(sender),
             extensions: Extensions::new(),
         };

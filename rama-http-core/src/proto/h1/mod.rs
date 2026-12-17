@@ -17,7 +17,7 @@ pub(crate) use self::io::MINIMUM_MAX_BUFFER_SIZE;
 mod conn;
 mod decode;
 pub(crate) mod dispatch;
-mod encode;
+pub(crate) mod encode;
 mod io;
 mod role;
 

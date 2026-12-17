@@ -232,7 +232,7 @@ impl<T, U> Drop for Envelope<T, U> {
             // invariant), and this is `Drop`, so nothing uses `data` afterwards.
             let (val, cb) = unsafe { ManuallyDrop::take(&mut self.data) };
             cb.send(Err(TrySendError {
-                error: crate::Error::new_canceled().with("connection closed"),
+                error: crate::Error::new_canceled().with(crate::StateFailure::Closed),
                 message: Some(val),
             }));
         }
@@ -283,12 +283,9 @@ impl<T, U> Drop for Callback<T, U> {
 }
 
 #[cold]
-fn dispatch_gone() -> crate::Error {
-    // FIXME(nox): What errors do we want here?
-    crate::Error::new_user_dispatch_gone().with(if std::thread::panicking() {
-        "user code panicked"
-    } else {
-        "runtime dropped the dispatch task"
+pub(crate) fn dispatch_gone() -> crate::Error {
+    crate::Error::new_user_dispatch_gone().with(crate::StateFailure::DispatchDropped {
+        panicking: std::thread::panicking(),
     })
 }
 

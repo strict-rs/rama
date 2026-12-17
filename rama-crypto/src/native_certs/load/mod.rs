@@ -7,10 +7,7 @@ use super::{
     sort_and_deduplicate,
 };
 use crate::pki_types::pem::{self, PemObject as _};
-use rama_core::{
-    error::{BoxError, BoxErrorExt as _, ErrorContext as _},
-    telemetry::tracing::debug,
-};
+use rama_core::{error::BoxError, telemetry::tracing::debug};
 use std::{
     fs::File,
     io::{self, Read},
@@ -27,6 +24,16 @@ use std::{
 pub fn load_validated_native_certs(
     allow_bundled_fallback: bool,
 ) -> Result<(Vec<CertificateDer<'static>>, bool), BoxError> {
+    read_native_roots(allow_bundled_fallback).map_err(Into::into)
+}
+
+/// Read the native trust set with the source and validation errors intact.
+///
+/// # Errors
+/// Returns the authoritative source failure or validation error.
+pub fn read_native_roots(
+    allow_bundled_fallback: bool,
+) -> Result<(Vec<CertificateDer<'static>>, bool), super::Error> {
     let base_paths = CertPaths::from_env();
     let extra_paths = CertPaths::from_env_vars(ENV_EXTRA_CERT_FILE, ENV_EXTRA_CERT_DIR);
     load_from_sources(
@@ -42,6 +49,14 @@ pub fn load_validated_native_certs(
 ///
 /// This read may block. It only consults the extra-root paths.
 pub fn load_validated_extra_certs() -> Result<Vec<CertificateDer<'static>>, BoxError> {
+    read_extra_roots().map_err(Into::into)
+}
+
+/// Read only additional trust anchors, retaining native errors.
+///
+/// # Errors
+/// Returns the failing source or invalid anchor.
+pub fn read_extra_roots() -> Result<Vec<CertificateDer<'static>>, super::Error> {
     let extra_paths = CertPaths::from_env_vars(ENV_EXTRA_CERT_FILE, ENV_EXTRA_CERT_DIR);
     let mut certs = checked_load_paths(&extra_paths)?;
     sort_and_deduplicate(&mut certs);
@@ -49,17 +64,17 @@ pub fn load_validated_extra_certs() -> Result<Vec<CertificateDer<'static>>, BoxE
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
-fn load_system_roots() -> Result<Vec<CertificateDer<'static>>, BoxError> {
+fn load_system_roots() -> Result<Vec<CertificateDer<'static>>, super::Error> {
     load_system_paths(&super::unix::system_paths())
 }
 
 #[cfg(target_os = "macos")]
-fn load_system_roots() -> Result<Vec<CertificateDer<'static>>, BoxError> {
+fn load_system_roots() -> Result<Vec<CertificateDer<'static>>, super::Error> {
     checked_system_load(super::macos::load_native_certs_for_validation())
 }
 
 #[cfg(windows)]
-fn load_system_roots() -> Result<Vec<CertificateDer<'static>>, BoxError> {
+fn load_system_roots() -> Result<Vec<CertificateDer<'static>>, super::Error> {
     checked_system_load(super::platform::load_native_certs())
 }
 
@@ -67,8 +82,8 @@ fn load_from_sources(
     base: &CertPaths,
     extra: &CertPaths,
     allow_bundled_fallback: bool,
-    load_system: impl FnOnce() -> Result<Vec<CertificateDer<'static>>, BoxError>,
-) -> Result<(Vec<CertificateDer<'static>>, bool), BoxError> {
+    load_system: impl FnOnce() -> Result<Vec<CertificateDer<'static>>, super::Error>,
+) -> Result<(Vec<CertificateDer<'static>>, bool), super::Error> {
     let has_overrides = base.has_overrides();
     let mut certs = if has_overrides {
         checked_load_paths(base)?
@@ -86,7 +101,7 @@ fn load_from_sources(
 }
 
 // A malformed explicit bundle fails the read, while bad directory entries are skipped.
-fn checked_load_paths(paths: &CertPaths) -> Result<Vec<CertificateDer<'static>>, BoxError> {
+fn checked_load_paths(paths: &CertPaths) -> Result<Vec<CertificateDer<'static>>, super::Error> {
     let mut bundle_certs = 0;
     let result = super::read_cert_paths(paths.file.as_deref(), &paths.dirs, |path, out| {
         let errors = out.errors.len();
@@ -100,7 +115,7 @@ fn checked_load_paths(paths: &CertPaths) -> Result<Vec<CertificateDer<'static>>,
 }
 
 #[cfg(all(unix, any(test, not(target_os = "macos"))))]
-fn load_system_paths(paths: &CertPaths) -> Result<Vec<CertificateDer<'static>>, BoxError> {
+fn load_system_paths(paths: &CertPaths) -> Result<Vec<CertificateDer<'static>>, super::Error> {
     let result = super::read_cert_paths(paths.file.as_deref(), &paths.dirs, |path, out| {
         load_bundle(path, out, true);
     });
@@ -166,7 +181,7 @@ impl Read for BundleReader {
 
 fn checked_system_load(
     result: CertificateResult,
-) -> Result<Vec<CertificateDer<'static>>, BoxError> {
+) -> Result<Vec<CertificateDer<'static>>, super::Error> {
     checked_load(result, 0)
 }
 
@@ -175,9 +190,9 @@ fn checked_system_load(
 fn checked_load(
     mut result: CertificateResult,
     strict_certs: usize,
-) -> Result<Vec<CertificateDer<'static>>, BoxError> {
+) -> Result<Vec<CertificateDer<'static>>, super::Error> {
     if let Some(index) = result.source_error {
-        return Err(result.errors.swap_remove(index).into());
+        return Err(result.errors.swap_remove(index));
     }
     for cert in &result.certs[..strict_certs] {
         validate_anchor(cert)?;
@@ -186,7 +201,7 @@ fn checked_load(
     let mut first_error = None;
     for error in result.errors {
         debug!(%error, "skipping invalid native trust entry");
-        first_error.get_or_insert_with(|| error.into());
+        first_error.get_or_insert(error);
     }
     let mut index = 0;
     result.certs.retain(|cert| {
@@ -211,13 +226,16 @@ fn checked_load(
     Ok(result.certs)
 }
 
-fn validate_anchor(cert: &CertificateDer<'static>) -> Result<(), BoxError> {
-    let (rest, _) =
-        x509_parser::parse_x509_certificate(cert).context("parse native trust certificate")?;
+fn validate_anchor(cert: &CertificateDer<'static>) -> Result<(), super::Error> {
+    let (rest, _) = x509_parser::parse_x509_certificate(cert).map_err(|error| super::Error {
+        context: "parse native trust certificate",
+        kind: super::ErrorKind::InvalidAnchor(error),
+    })?;
     if !rest.is_empty() {
-        return Err(BoxError::from_static_str(
-            "unexpected trailing bytes in native trust certificate",
-        ));
+        return Err(super::Error {
+            context: "unexpected trailing bytes in native trust certificate",
+            kind: super::ErrorKind::TrailingData { bytes: rest.len() },
+        });
     }
     Ok(())
 }

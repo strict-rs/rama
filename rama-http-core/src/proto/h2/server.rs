@@ -518,7 +518,7 @@ where
     /// A head timeout is what ended a connection that failed while closing for it.
     fn close_error(&self, error: crate::Error) -> crate::Error {
         match self.closing {
-            Some(Closing::HeadTimeout) => crate::Error::new_header_timeout(),
+            Some(Closing::HeadTimeout) => crate::Error::new_header_timeout().with(error),
             None | Some(Closing::Draining | Closing::Final) => error,
         }
     }

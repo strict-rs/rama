@@ -20,6 +20,12 @@ use crate::body::Incoming as IncomingBody;
 use crate::client::dispatch::{self, TrySendError};
 use crate::proto;
 
+mod session;
+pub use session::{
+    Exchange, ExchangeFailure, ExchangeOutcome, ExchangePhase, InterruptedExchange, Session,
+    SessionTermination,
+};
+
 type Dispatcher<T, B> =
     proto::dispatch::Dispatcher<proto::dispatch::Client<B>, B, T, proto::h1::ClientTransaction>;
 
@@ -239,12 +245,11 @@ where
                 Ok(rx) => match rx.await {
                     Ok(Ok(resp)) => Ok(resp),
                     Ok(Err(err)) => Err(err),
-                    // this is definite bug if it happens, but it shouldn't happen!
-                    Err(_canceled) => panic!("dispatch dropped without returning error"),
+                    Err(_canceled) => Err(dispatch::dispatch_gone()),
                 },
                 Err(_req) => {
                     debug!("connection was not ready");
-                    Err(crate::Error::new_canceled().with("connection was not ready"))
+                    Err(crate::Error::new_canceled().with(crate::StateFailure::NotReady))
                 }
             }
         }
@@ -268,12 +273,14 @@ where
                 Ok(rx) => match rx.await {
                     Ok(Ok(res)) => Ok(res),
                     Ok(Err(err)) => Err(err),
-                    // this is definite bug if it happens, but it shouldn't happen!
-                    Err(_) => panic!("dispatch dropped without returning error"),
+                    Err(_) => Err(TrySendError {
+                        error: dispatch::dispatch_gone(),
+                        message: None,
+                    }),
                 },
                 Err(req) => {
                     debug!("connection was not ready");
-                    let error = crate::Error::new_canceled().with("connection was not ready");
+                    let error = crate::Error::new_canceled().with(crate::StateFailure::NotReady);
                     Err(TrySendError {
                         error,
                         message: Some(req),
@@ -585,48 +592,58 @@ impl Builder {
         let opts = self.clone();
 
         async move {
-            trace!("client handshake HTTP/1");
-
-            io.extensions().insert(StreamTransformed {
-                by: "rama-http-core::h1::client",
-            });
-
             let (tx, rx) = dispatch::channel();
-            let mut conn = proto::Conn::new(io);
-            conn.set_h1_parser_config(opts.h1_parser_config);
-            if let Some(writev) = opts.h1_writev {
-                if writev {
-                    conn.set_write_strategy_queue();
-                } else {
-                    conn.set_write_strategy_flatten();
-                }
-            }
-            if opts.h1_title_case_headers {
-                conn.set_title_case_headers();
-            }
-            if let Some(max_headers) = opts.h1_max_headers {
-                conn.set_http1_max_headers(max_headers);
-            }
-            if let Some(max_header_size) = opts.h1_max_header_size {
-                conn.set_http1_max_header_size(max_header_size);
-            }
-            conn.set_http1_max_informational(opts.h1_max_informational);
-
-            if opts.h09_responses {
-                conn.set_h09_responses();
-            }
-
-            if let Some(sz) = opts.h1_read_buf_exact_size {
-                conn.set_read_buf_exact_size(sz);
-            }
-            if let Some(max) = opts.h1_max_buf_size {
-                conn.set_max_buf_size(max);
-            }
+            let conn = opts.configure(io);
             let cd = proto::h1::dispatch::Client::new(rx);
             let proto = proto::h1::Dispatcher::new(cd, conn);
 
             Ok((SendRequest { dispatch: tx }, Connection { inner: proto }))
         }
+    }
+
+    fn configure<T, D>(self, io: T) -> proto::Conn<T, D, proto::h1::ClientTransaction>
+    where
+        T: AsyncRead + AsyncWrite + Unpin + ExtensionsRef,
+        D: rama_core::bytes::Buf,
+    {
+        let opts = self;
+        trace!("client handshake HTTP/1");
+
+        io.extensions().insert(StreamTransformed {
+            by: "rama-http-core::h1::client",
+        });
+
+        let mut conn = proto::Conn::new(io);
+        conn.set_h1_parser_config(opts.h1_parser_config);
+        if let Some(writev) = opts.h1_writev {
+            if writev {
+                conn.set_write_strategy_queue();
+            } else {
+                conn.set_write_strategy_flatten();
+            }
+        }
+        if opts.h1_title_case_headers {
+            conn.set_title_case_headers();
+        }
+        if let Some(max_headers) = opts.h1_max_headers {
+            conn.set_http1_max_headers(max_headers);
+        }
+        if let Some(max_header_size) = opts.h1_max_header_size {
+            conn.set_http1_max_header_size(max_header_size);
+        }
+        conn.set_http1_max_informational(opts.h1_max_informational);
+
+        if opts.h09_responses {
+            conn.set_h09_responses();
+        }
+
+        if let Some(sz) = opts.h1_read_buf_exact_size {
+            conn.set_read_buf_exact_size(sz);
+        }
+        if let Some(max) = opts.h1_max_buf_size {
+            conn.set_max_buf_size(max);
+        }
+        conn
     }
 }
 

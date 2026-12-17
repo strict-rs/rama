@@ -19,4 +19,4 @@ pub mod router;
 #[doc(inline)]
 pub use crate::matcher::{PathCase, PathDecoding, PathMatchPolicy};
 #[doc(inline)]
-pub use router::Router;
+pub use router::{MatchedRequest, RouteTable, Router};

@@ -41,7 +41,7 @@ use rama_utils::{
 use tokio::time::Instant;
 
 use super::{
-    in_flight::{self, InFlight, Outcome},
+    in_flight::{self, Outcome, RecordFlights as InFlight},
     limit::{DnsTimeoutError, Limits, LookupLimit},
     resolver::{
         DnsAddressResolver, DnsCnameResolver, DnsResolver, DnsServiceBindingResolver,
@@ -649,7 +649,7 @@ fn lookup_cached_stream<T, S, G, I, F>(
     lookup: F,
 ) -> impl Stream<Item = Result<T, BoxError>> + Send
 where
-    T: Clone + Send + Sync + 'static,
+    T: in_flight::Record + Clone + Send + Sync + 'static,
     S: Stream<Item = Result<LookupEvent<T>, BoxError>> + Send + 'static,
     G: Fn(&cache::LinuxDnsCache, &Domain) -> Option<cache::CacheLookup<T>> + Send + 'static,
     I: Fn(&cache::LinuxDnsCache, Domain, Vec<T>, Option<Duration>) + Send + 'static,
@@ -676,7 +676,7 @@ where
         }
 
         // a native fallback after a failed varlink attempt gets a second budget
-        let outcome = in_flight
+        let outcome = T::flights(&in_flight)
             .run(
                 cache::CacheKey::new(domain.clone(), kind),
                 timeout.saturating_mul(2),
