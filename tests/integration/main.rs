@@ -1,3 +1,6 @@
+// Windows beta exceeds the default trait depth when this harness combines
+// pooled HTTP clients with the MASQUE datagram bridge and interception stack.
+#![cfg_attr(windows, recursion_limit = "256")]
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -11,6 +14,9 @@
 
 #[cfg(all(feature = "http-full", feature = "boring", feature = "ua"))]
 mod ua_emulation;
+
+#[cfg(all(feature = "http-full", feature = "boring"))]
+mod header_value_whitespace_live;
 
 #[cfg(all(feature = "http-full", feature = "boring"))]
 mod client;
@@ -109,3 +115,9 @@ mod proxy_reuse;
     feature = "test-utils"
 ))]
 mod proxy_tls_leg;
+
+#[cfg(feature = "http-full")]
+mod userspace_tcp;
+
+#[cfg(feature = "udp")]
+mod userspace_udp;

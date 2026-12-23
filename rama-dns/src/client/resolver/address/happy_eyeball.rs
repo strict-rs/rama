@@ -1,6 +1,5 @@
-use rama_core::error::{BoxError, BoxErrorExt as _};
 use std::{
-    net::IpAddr,
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
     pin::Pin,
     task::{self, Poll},
     time::Duration,
@@ -8,19 +7,19 @@ use std::{
 
 use pin_project_lite::pin_project;
 use rama_core::{
-    error::{ErrorExt, extra::OpaqueError},
+    error::{BoxError, BoxErrorExt as _, ErrorExt, extra::OpaqueError},
     extensions::Extensions,
     futures::{DelayStream, Stream, future::Either, stream},
     stream::{StreamExt as _, adapters::Merge},
     telemetry::tracing,
 };
 use rama_net::{
-    address::{Host, ip::IntoCanonicalIpAddr as _},
+    address::{Host, SocketAddress},
     mode::{ConnectIpMode, DnsResolveIpMode},
 };
 use rama_utils::collections::smallvec::{self, SmallVec};
 
-use super::DnsAddresssResolverOverwrite;
+use super::{DnsAddresssResolverOverwrite, ResolvedIpAddr};
 use crate::client::resolver::DnsAddressResolver;
 
 /// The source of a failed Happy Eyeballs candidate.
@@ -54,6 +53,19 @@ impl<E: std::error::Error + 'static> std::error::Error for CandidateError<E> {
             Self::Override(error) => Some(error),
             Self::Family(error) => Some(error),
             Self::InvalidHost(_) => None,
+        }
+    }
+}
+
+impl<E: Into<BoxError>> CandidateError<E> {
+    fn into_opaque(self) -> OpaqueError {
+        match self {
+            Self::Resolver(error) => error.into_opaque_error(),
+            Self::Override(error) => error,
+            Self::Family(error) => error.into_opaque_error(),
+            Self::InvalidHost(_) => {
+                BoxError::from_static_str("host is not resolvable as a domain").into_opaque_error()
+            }
         }
     }
 }
@@ -121,9 +133,7 @@ impl<'a, R: crate::client::resolver::DnsAddressResolver> HappyEyeballAddressReso
     /// Stream the resolved IP addresses for the configured host,
     /// in happy-eyeballs order, respecting the IP connect/resolve modes.
     ///
-    /// IPv4-mapped IPv6 addresses ([RFC 4291, Section 2.5.5.2]) — as IP
-    /// literal host or in AAAA records — canonicalize to the embedded
-    /// IPv4 address and classify as IPv4 for the IP modes.
+    /// IPv4-mapped IPv6 literals and DNS answers yield their embedded IPv4 address.
     ///
     /// `localhost` and `*.localhost` names resolve locally to the loopback
     /// addresses per [RFC 6761, Section 6.3] — deliberately WITHOUT
@@ -134,26 +144,36 @@ impl<'a, R: crate::client::resolver::DnsAddressResolver> HappyEyeballAddressReso
     /// answers for such a name is used alone, and only when it answers no address
     /// is the name loopback. The configured resolver is never asked.
     ///
-    /// [RFC 4291, Section 2.5.5.2]: https://datatracker.ietf.org/doc/html/rfc4291#section-2.5.5.2
     /// [RFC 6761, Section 6.3]: https://datatracker.ietf.org/doc/html/rfc6761#section-6.3
     pub fn lookup_ip(self) -> impl Stream<Item = Result<IpAddr, OpaqueError>> + Send + 'a {
-        self.candidates().map(|item| {
-            item.map_err(|error| match error {
-                CandidateError::Resolver(error) => error.into_opaque_error(),
-                CandidateError::Override(error) => error,
-                CandidateError::Family(error) => error.into_opaque_error(),
-                CandidateError::InvalidHost(_) => {
-                    BoxError::from_static_str("host is not resolvable as a domain")
-                        .into_opaque_error()
-                }
-            })
+        self.candidates()
+            .map(|result| result.map_err(CandidateError::into_opaque))
+    }
+
+    /// Stream connection candidates for the supplied port, preserving IPv6 zones.
+    pub fn lookup_endpoints(
+        self,
+        port: u16,
+    ) -> impl Stream<Item = Result<SocketAddress, OpaqueError>> + Send + 'a {
+        self.resolved_candidates(true).map(move |result| {
+            result
+                .map(|address| address.with_port(port))
+                .map_err(CandidateError::into_opaque)
         })
     }
 
     /// Stream candidates with the original resolver and address-policy failures.
     pub fn candidates(
-        mut self,
+        self,
     ) -> impl Stream<Item = Result<IpAddr, CandidateError<R::Error>>> + Send + 'a {
+        self.resolved_candidates(false)
+            .map(|result| result.map(|address| address.ip_addr()))
+    }
+
+    fn resolved_candidates(
+        mut self,
+        preserve_zone: bool,
+    ) -> impl Stream<Item = Result<ResolvedIpAddr, CandidateError<R::Error>>> + Send + 'a {
         let resolve = self
             .extensions
             .and_then(|e| e.get_ref::<DnsResolveIpMode>().copied())
@@ -185,7 +205,7 @@ impl<'a, R: crate::client::resolver::DnsAddressResolver> HappyEyeballAddressReso
                     } else {
                         resolve.ipv6_supported()
                     })
-                .then_some(ip)
+                .then_some(ResolvedIpAddr::from(ip))
             })
         };
         let hints = family(preferred_v4).chain(family(!preferred_v4));
@@ -198,6 +218,7 @@ impl<'a, R: crate::client::resolver::DnsAddressResolver> HappyEyeballAddressReso
             hints,
             use_hints: !hints_source.is_empty(),
             connect,
+            preserve_zone,
             fallback: fallback.into_iter(),
         }
     }
@@ -208,8 +229,8 @@ impl<'a, R: crate::client::resolver::DnsAddressResolver> HappyEyeballAddressReso
         self,
     ) -> (
         HappyEyeballIpSource<
-            impl Stream<Item = Result<IpAddr, CandidateError<R::Error>>> + Send + 'a,
-            impl Stream<Item = Result<IpAddr, CandidateError<R::Error>>> + Send + 'a,
+            impl Stream<Item = Result<ResolvedIpAddr, CandidateError<R::Error>>> + Send + 'a,
+            impl Stream<Item = Result<ResolvedIpAddr, CandidateError<R::Error>>> + Send + 'a,
             CandidateError<R::Error>,
         >,
         LoopbackCandidates<CandidateError<R::Error>>,
@@ -233,7 +254,10 @@ impl<'a, R: crate::client::resolver::DnsAddressResolver> HappyEyeballAddressReso
             return (
                 HappyEyeballIpSource::Once {
                     stream: rama_core::stream::once(
-                        ip_mode.check_address(ip).map_err(CandidateError::Family),
+                        ip_mode
+                            .check_address(ip)
+                            .map(ResolvedIpAddr::from)
+                            .map_err(CandidateError::Family),
                     ),
                 },
                 LoopbackCandidates::new(),
@@ -262,18 +286,18 @@ impl<'a, R: crate::client::resolver::DnsAddressResolver> HappyEyeballAddressReso
         let loopback_candidates: LoopbackCandidates<_> = if loopback {
             match dns_mode {
                 DnsResolveIpMode::Dual => smallvec::smallvec![
-                    Ok(IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)),
-                    Ok(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)),
+                    Ok(ResolvedIpAddr::V6(Ipv6Addr::LOCALHOST.into())),
+                    Ok(ResolvedIpAddr::V4(Ipv4Addr::LOCALHOST)),
                 ],
                 DnsResolveIpMode::DualPreferIpV4 => smallvec::smallvec![
-                    Ok(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST)),
-                    Ok(IpAddr::V6(std::net::Ipv6Addr::LOCALHOST)),
+                    Ok(ResolvedIpAddr::V4(Ipv4Addr::LOCALHOST)),
+                    Ok(ResolvedIpAddr::V6(Ipv6Addr::LOCALHOST.into())),
                 ],
                 DnsResolveIpMode::SingleIpV4 => {
-                    smallvec::smallvec![Ok(IpAddr::V4(std::net::Ipv4Addr::LOCALHOST))]
+                    smallvec::smallvec![Ok(ResolvedIpAddr::V4(Ipv4Addr::LOCALHOST))]
                 }
                 DnsResolveIpMode::SingleIpV6 => {
-                    smallvec::smallvec![Ok(IpAddr::V6(std::net::Ipv6Addr::LOCALHOST))]
+                    smallvec::smallvec![Ok(ResolvedIpAddr::V6(Ipv6Addr::LOCALHOST.into()))]
                 }
             }
         } else {
@@ -305,7 +329,7 @@ impl<'a, R: crate::client::resolver::DnsAddressResolver> HappyEyeballAddressReso
                         .map(|result| result.map_err(CandidateError::Resolver)),
                 )
             })
-            .map(|result| result.map(IpAddr::V4));
+            .map(|result| result.map(ResolvedIpAddr::V4));
             #[cfg(feature = "dial9")]
             let stream = crate::dial9::wrap(&domain, 4, stream);
             stream
@@ -327,8 +351,13 @@ impl<'a, R: crate::client::resolver::DnsAddressResolver> HappyEyeballAddressReso
                         .map(|result| result.map_err(CandidateError::Resolver)),
                 )
             })
-            // AAAA records can carry v4-mapped addresses too — same fold-down
-            .map(|result| result.map(|ip| IpAddr::V6(ip).into_canonical_ip_addr()));
+            .map(|result| {
+                result.map(|ip| {
+                    ip.ip
+                        .to_ipv4_mapped()
+                        .map_or(ResolvedIpAddr::V6(ip), ResolvedIpAddr::V4)
+                })
+            });
             #[cfg(feature = "dial9")]
             let stream = crate::dial9::wrap(&domain, 6, stream);
             stream
@@ -372,45 +401,53 @@ impl<'a, R: crate::client::resolver::DnsAddressResolver> HappyEyeballAddressReso
     }
 }
 
-type LoopbackCandidates<E> = SmallVec<[Result<IpAddr, E>; 2]>;
+type LoopbackCandidates<E> = SmallVec<[Result<ResolvedIpAddr, E>; 2]>;
 
 pin_project! {
     // Overwrites chain ahead of the resolver; never race the same address twice.
     struct HappyEyeballIpStream<V4, V6, H, E> {
         #[pin]
         source: HappyEyeballIpSource<V4, V6, E>,
-        seen: SmallVec<[IpAddr; 4]>,
+        seen: SmallVec<[ResolvedIpAddr; 4]>,
         source_done: bool,
         hints: H,
         use_hints: bool,
         connect: ConnectIpMode,
+        preserve_zone: bool,
         // Yielded when the source ends without an address.
-        fallback: smallvec::IntoIter<[Result<IpAddr, E>; 2]>,
+        fallback: smallvec::IntoIter<[Result<ResolvedIpAddr, E>; 2]>,
     }
 }
 
 impl<
     E,
-    V4: Stream<Item = Result<IpAddr, E>>,
-    V6: Stream<Item = Result<IpAddr, E>>,
-    H: Iterator<Item = IpAddr>,
+    V4: Stream<Item = Result<ResolvedIpAddr, E>>,
+    V6: Stream<Item = Result<ResolvedIpAddr, E>>,
+    H: Iterator<Item = ResolvedIpAddr>,
 > Stream for HappyEyeballIpStream<V4, V6, H, E>
 {
-    type Item = Result<IpAddr, E>;
+    type Item = Result<ResolvedIpAddr, E>;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Option<Self::Item>> {
         let mut this = self.project();
         loop {
             if !*this.source_done {
                 match this.source.as_mut().poll_next(cx) {
-                    Poll::Ready(Some(Ok(ip))) => {
+                    Poll::Ready(Some(Ok(address))) => {
+                        let address = match address {
+                            ResolvedIpAddr::V6(ip) if !*this.preserve_zone => {
+                                ResolvedIpAddr::V6(ip.ip.into())
+                            }
+                            _ => address,
+                        };
                         // Only a dialable DNS answer supersedes the remaining hints.
-                        if *this.use_hints && this.connect.check_address(ip).is_ok() {
+                        if *this.use_hints && this.connect.check_address(address.ip_addr()).is_ok()
+                        {
                             *this.use_hints = false;
                         }
-                        if !this.seen.contains(&ip) {
-                            this.seen.push(ip);
-                            return Poll::Ready(Some(Ok(ip)));
+                        if !this.seen.contains(&address) {
+                            this.seen.push(address);
+                            return Poll::Ready(Some(Ok(address)));
                         }
                         continue;
                     }
@@ -454,11 +491,11 @@ pin_project! {
         },
         Once {
             #[pin]
-            stream: rama_core::stream::Once<Result<IpAddr,E>>,
+            stream: rama_core::stream::Once<Result<ResolvedIpAddr, E>>,
         },
         Static {
             #[pin]
-            stream: stream::Iter<smallvec::IntoIter<[Result<IpAddr, E>; 2]>>,
+            stream: stream::Iter<smallvec::IntoIter<[Result<ResolvedIpAddr, E>; 2]>>,
         },
         SingleIpV4 {
             #[pin]
@@ -471,10 +508,10 @@ pin_project! {
     }
 }
 
-impl<E, V4: Stream<Item = Result<IpAddr, E>>, V6: Stream<Item = Result<IpAddr, E>>> Stream
-    for HappyEyeballIpSource<V4, V6, E>
+impl<E, V4: Stream<Item = Result<ResolvedIpAddr, E>>, V6: Stream<Item = Result<ResolvedIpAddr, E>>>
+    Stream for HappyEyeballIpSource<V4, V6, E>
 {
-    type Item = Result<IpAddr, E>;
+    type Item = Result<ResolvedIpAddr, E>;
 
     fn poll_next(self: Pin<&mut Self>, cx: &mut task::Context<'_>) -> Poll<Option<Self::Item>> {
         match self.project() {
@@ -505,7 +542,6 @@ mod tests {
     use super::*;
     use crate::client::{DenyAllDnsResolver, EmptyDnsResolver};
     use rama_net::address::Domain;
-    use std::net::{Ipv4Addr, Ipv6Addr};
 
     #[tokio::test]
     async fn ip_host_returns_directly_without_dns_lookup() {

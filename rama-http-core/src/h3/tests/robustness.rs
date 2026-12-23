@@ -327,6 +327,21 @@ async fn check_malformed_control_streams_close_connection_and_wake_accept(in_mem
             Code::H3_FRAME_ERROR,
         ),
         (
+            "CANCEL_PUSH with trailing payload",
+            &[&[0, 4, 0, 3, 2, 0, 0]],
+            Code::H3_FRAME_ERROR,
+        ),
+        (
+            "GOAWAY with trailing payload",
+            &[&[0, 4, 0, 7, 2, 0, 0]],
+            Code::H3_FRAME_ERROR,
+        ),
+        (
+            "MAX_PUSH_ID with trailing payload",
+            &[&[0, 4, 0, 0x0d, 2, 0, 0]],
+            Code::H3_FRAME_ERROR,
+        ),
+        (
             "PRIORITY_UPDATE for a push never promised",
             &[&[0, 4, 0, 0x80, 0x0f, 0x07, 0x01, 4, 0, b'u', b'=', b'1']],
             Code::H3_ID_ERROR,
@@ -1057,6 +1072,70 @@ async fn memory_oversized_outgoing_trailers_preserve_connection() {
             "survived"
         );
         serve.await.unwrap();
+        pair.client
+            .close(Code::H3_NO_ERROR.value() as u32, b"complete");
+        client_driver.await.unwrap().unwrap();
+        server_driver.await.unwrap().unwrap();
+        pair.close().await;
+    })
+    .await
+    .unwrap();
+}
+
+#[tokio::test(start_paused = true)]
+async fn memory_empty_data_frame_does_not_end_request_body() {
+    tokio::time::timeout(LIMIT, async {
+        let pair = Pair::in_memory(None, None).await;
+        let (_client, client_driver) = client::handshake::<Body, _>(
+            pair.client.clone(),
+            Config::default(),
+            WeakScope::detached(),
+        )
+        .unwrap();
+        let (mut server, server_driver) =
+            server::handshake(pair.server.clone(), Config::default()).unwrap();
+        let client_driver = spawn(client_driver.run());
+        let server_driver = spawn(server_driver.run());
+        let (send, mut recv) = pair.client.open_bi().await.unwrap();
+        let id = u64::from(send.id());
+        let mut writer = Writer::new(send);
+        let mut encoder = Encoder::before_peer_settings(EncoderConfig::default());
+        let fields = encoder
+            .encode(
+                id,
+                [
+                    (":method", "POST"),
+                    (":scheme", "https"),
+                    (":authority", "localhost"),
+                    (":path", "/"),
+                    ("content-length", "4"),
+                ],
+            )
+            .unwrap();
+        writer.queue(FrameType::HEADERS, fields).unwrap();
+        poll_fn(|cx| writer.poll_flush(cx)).await.unwrap();
+        writer.queue(FrameType::DATA, Bytes::new()).unwrap();
+        poll_fn(|cx| writer.poll_flush(cx)).await.unwrap();
+        writer
+            .queue(FrameType::DATA, Bytes::from_static(b"next"))
+            .unwrap();
+        poll_fn(|cx| writer.poll_flush(cx)).await.unwrap();
+
+        let (mut request, response) = server.accept().await.unwrap().resolve().await.unwrap();
+        let body = request.body_mut();
+        let frame = body.frame().await.unwrap().unwrap();
+        assert_eq!(frame.into_data().unwrap(), "next");
+        assert!(body.frame().now_or_never().is_none());
+
+        poll_fn(|cx| writer.poll_finish(cx)).await.unwrap();
+        assert!(body.frame().await.is_none());
+        response
+            .send_response(Response::new(Body::empty()))
+            .await
+            .unwrap();
+        recv.read_to_end(1024).await.unwrap();
+        writer.acknowledged().await.unwrap();
+        writer.mark_acknowledged();
         pair.client
             .close(Code::H3_NO_ERROR.value() as u32, b"complete");
         client_driver.await.unwrap().unwrap();

@@ -2,6 +2,7 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, VecDeque},
+    future::{pending, poll_fn},
     pin::pin,
     sync::{
         Arc, Weak,
@@ -21,6 +22,7 @@ use rama_http::{
     datagram::{NativeRecvError, ViolationPolicy},
     headers::Priority,
 };
+use rama_http_types::proto::HeaderValueWhitespacePolicy;
 use rama_http_types::proto::h3::{
     Code, FrameHeader, FrameType, Setting, SettingId, Settings, StreamType, VarInt, VarIntDecoder,
     control::ClientControlPreferences,
@@ -49,6 +51,7 @@ use tokio::{
 use super::{
     DatagramConfig, Error,
     control::{Control, Role},
+    datagram::RequestReceiveState,
     frame::{FrameDecoder, FrameEvent},
     observation::{
         FirstRequestObservation, H3Observer, Recorder, RequestQpackPrefix, SettingsObservation,
@@ -56,8 +59,8 @@ use super::{
     qlog::{self, ControlFrame, Initiator},
     qpack::{Decoder, DecoderConfig, EncodeField, Encoder, EncoderConfig, FieldPair, QpackError},
     transport::{
-        self, BoxedStreamHandle, EarlyData, ReadError, SendStream as _, StreamHandle as _,
-        WriteError,
+        self, BoxedStreamHandle, EarlyData, ReadError, ReceivedDatagram, SendStream as _,
+        StreamHandle as _, WriteError,
     },
 };
 use crate::{
@@ -186,6 +189,9 @@ pub struct Config {
     /// Reject, rather than drop, `Content-Length` or `Transfer-Encoding` on a successful response to CONNECT,
     /// which RFC 9110 §9.3.6 forbids as a tunnel follows the response.
     pub strict_connect_framing: bool,
+    /// How outer SP and HTAB of regular field values are handled, received and sent.
+    /// Defaults to [`HeaderValueWhitespacePolicy::DEFAULT`].
+    pub header_value_whitespace: HeaderValueWhitespacePolicy,
     /// Where each connection records the datagrams it dropped; `None`, the default, records
     /// nothing.
     #[cfg(feature = "opentelemetry")]
@@ -220,6 +226,7 @@ impl Default for Config {
             extended_connect: false,
             datagrams: Some(DatagramConfig::default()),
             strict_connect_framing: false,
+            header_value_whitespace: HeaderValueWhitespacePolicy::DEFAULT,
             #[cfg(feature = "opentelemetry")]
             metrics: None,
         }
@@ -663,8 +670,8 @@ pub(crate) struct Shared {
     control_ready: Notify,
     settings_ready: Notify,
     goaway_sent: Notify,
-    // A stream finished: the driver files received datagrams, then ends its receive side.
-    datagram_finishes: Notify,
+    next_queued_datagram: Option<Box<dyn Fn() -> Option<u64> + Send + Sync>>,
+    datagram_read: Mutex<()>,
     datagrams: DatagramDemux,
     local_datagrams: AtomicBool,
     peer_datagrams: AtomicBool,
@@ -944,14 +951,25 @@ impl Shared {
         role: Role,
         connection: &impl transport::Connection,
     ) -> Result<Arc<Self>, Error> {
+        let local_datagrams = config.datagrams.is_some() && connection.datagram_receive_enabled();
         if config.settings_profile.is_some() {
-            let datagrams = config.datagrams.is_some() && connection.datagram_receive_enabled();
-            config.local_settings(role, datagrams)?;
+            config.local_settings(role, local_datagrams)?;
         }
 
         // CONNECT streams fork this store, keeping stream metadata isolated.
         let extensions = connection.extensions().clone();
-        let shared = Self::create(config, role, extensions, connection.qlog_control())?;
+        let next_queued_datagram = local_datagrams.then(|| {
+            let connection = connection.clone();
+            Box::new(move || connection.next_received_datagram_sequence())
+                as Box<dyn Fn() -> Option<u64> + Send + Sync>
+        });
+        let shared = Self::create(
+            config,
+            role,
+            extensions,
+            connection.qlog_control(),
+            next_queued_datagram,
+        )?;
         shared.early.store(
             role == Role::Client
                 && shared.config.early_requests
@@ -959,10 +977,9 @@ impl Shared {
             Ordering::Release,
         );
         // Known from the transport parameters: request streams register from the start.
-        shared.local_datagrams.store(
-            shared.local_datagrams_supported(connection),
-            Ordering::Release,
-        );
+        shared
+            .local_datagrams
+            .store(local_datagrams, Ordering::Release);
         Ok(shared)
     }
 
@@ -978,7 +995,7 @@ impl Shared {
         role: Role,
         transport_extensions: Extensions,
     ) -> Result<Arc<Self>, Error> {
-        Self::create(config, role, transport_extensions, None)
+        Self::create(config, role, transport_extensions, None, None)
     }
 
     fn create(
@@ -986,6 +1003,7 @@ impl Shared {
         role: Role,
         transport_extensions: Extensions,
         qlog: Option<ConnectionQlogControl>,
+        next_queued_datagram: Option<Box<dyn Fn() -> Option<u64> + Send + Sync>>,
     ) -> Result<Arc<Self>, Error> {
         let local_settings = config.settings()?;
         let mut decoder = Decoder::new(config.decoder);
@@ -1034,7 +1052,8 @@ impl Shared {
             control_ready: Notify::new(),
             settings_ready: Notify::new(),
             goaway_sent: Notify::new(),
-            datagram_finishes: Notify::new(),
+            next_queued_datagram,
+            datagram_read: Mutex::default(),
             datagrams: Mutex::default(),
             local_datagrams: AtomicBool::new(false),
             peer_datagrams: AtomicBool::new(false),
@@ -1360,7 +1379,7 @@ impl Shared {
     /// datagrams.
     pub(crate) fn register_datagrams(
         self: &Arc<Self>,
-        stream: u64,
+        recv: &mut impl transport::RecvStream,
         semantics: super::datagram::Semantics,
         abort: BoxedStreamHandle,
     ) -> Option<Arc<super::datagram::Registration>> {
@@ -1368,13 +1387,16 @@ impl Shared {
         if !self.local_datagrams.load(Ordering::Acquire) {
             return None;
         }
-        let violated = Arc::new(AtomicBool::new(false));
+        let stream = u64::from(recv.id());
+        let receive_state = RequestReceiveState::default();
+        recv.track_datagram_fin(receive_state.end.clone());
+        let violated = receive_state.violated.clone();
         let action = self.datagrams.lock().register(
             config,
             stream,
             semantics,
             abort,
-            violated.clone(),
+            receive_state,
             Instant::now(),
         );
         action.run();
@@ -1394,7 +1416,10 @@ impl Shared {
 
     pub(crate) fn refuse_datagrams(&self, stream: u64) {
         if self.config.datagrams.is_some() {
-            self.datagrams.lock().refuse(stream);
+            let waker = self.datagrams.lock().refuse(stream);
+            if let Some(waker) = waker {
+                waker.wake();
+            }
         }
     }
 
@@ -1414,22 +1439,21 @@ impl Shared {
     }
 
     pub(crate) fn datagram_finished(&self, stream: u64) {
-        let (drain, wake) = self.datagrams.lock().finish_after_received(stream);
-        if drain {
-            self.datagram_finishes.notify_one();
-        }
-        if let Some(waker) = wake {
-            waker.wake();
+        if self.datagrams.lock().has_peer_receive_end(stream, None) {
+            self.finish_datagram_receive(stream);
         }
     }
 
-    fn take_datagram_finishes(&self) -> Vec<u64> {
-        self.datagrams.lock().take_finishing()
-    }
-
-    fn finish_received_datagrams(&self, streams: Vec<u64>) {
-        let wakers = self.datagrams.lock().finish_received(streams);
-        for waker in wakers {
+    fn finish_datagram_receive(&self, stream: u64) {
+        let wakers = {
+            // The queue snapshot follows publication of the cutoff.
+            let _read = self.datagram_read.lock();
+            let next_queued = self.next_queued_datagram.as_ref().and_then(|next| next());
+            self.datagrams
+                .lock()
+                .finish_after_received(stream, next_queued)
+        };
+        for waker in wakers.into_iter().flatten() {
             waker.wake();
         }
     }
@@ -1439,7 +1463,20 @@ impl Shared {
         stream: u64,
         cx: &Context<'_>,
     ) -> Poll<Result<Option<Bytes>, NativeRecvError>> {
-        self.datagrams.lock().poll_recv(stream, cx)
+        let (result, peer_ended) = {
+            let mut datagrams = self.datagrams.lock();
+            let result = datagrams.poll_recv(stream, cx);
+            let peer_ended = matches!(
+                result,
+                Poll::Pending | Poll::Ready(Err(NativeRecvError::Lost))
+            ) && datagrams.has_peer_receive_end(stream, Some(cx.waker()));
+            (result, peer_ended)
+        };
+        if peer_ended {
+            self.finish_datagram_receive(stream);
+            return self.datagrams.lock().poll_recv(stream, cx);
+        }
+        result
     }
 
     pub(crate) fn poll_datagrams_finished(&self, stream: u64, cx: &Context<'_>) -> Poll<()> {
@@ -1472,7 +1509,7 @@ impl Shared {
     /// File one QUIC DATAGRAM payload under its request stream.
     pub(crate) fn receive_datagram(
         &self,
-        datagram: Bytes,
+        datagram: ReceivedDatagram,
         connection: &impl transport::Connection,
     ) -> Result<(), Error> {
         let Some(config) = self
@@ -1485,9 +1522,9 @@ impl Shared {
             self.datagrams.lock().count_unadvertised();
             return Ok(());
         };
-        let observed_length = datagram.len();
+        let observed_length = datagram.payload.len();
         let split = super::datagram::split(
-            datagram,
+            datagram.payload,
             self.role == Role::Server,
             connection.remote_stream_limit(Dir::Bi),
         );
@@ -1511,10 +1548,14 @@ impl Shared {
             observed_length,
         );
         let lifetime = super::datagram::pending_lifetime(connection.rtt());
+        let datagram = ReceivedDatagram {
+            payload,
+            ..datagram
+        };
         let action =
             self.datagrams
                 .lock()
-                .deliver(config, stream, &payload, Instant::now(), lifetime);
+                .deliver(config, stream, &datagram, Instant::now(), lifetime);
         action.run();
         Ok(())
     }
@@ -1638,6 +1679,12 @@ impl Shared {
 
     pub(crate) fn override_priority(&self, id: u64, priority: Priority) {
         self.schedule.override_priority(id, priority);
+        self.progress.notify_waiters();
+    }
+
+    /// A finished stream ends its priority waiters, such as a relay following a tunnel.
+    pub(crate) fn complete_priority(&self, id: u64) {
+        self.schedule.complete(id);
         self.progress.notify_waiters();
     }
 
@@ -2054,10 +2101,13 @@ async fn receive_uni(
                 progress.await;
             }
         }
-        chunk = read_chunk(&mut stream, shared.config.read_chunk_size)
-            .await
-            .map_err(|_error| critical_receive_closed(connection))?
-            .ok_or_else(|| critical_receive_closed(connection))?;
+        chunk = match read_chunk(&mut stream, shared.config.read_chunk_size).await {
+            Ok(Some(chunk)) => chunk,
+            Ok(None) if ty == StreamType::CONTROL => {
+                return Err(control_receive_finished(connection, &frames));
+            }
+            Ok(None) | Err(_) => return Err(critical_receive_closed(connection)),
+        };
     }
 }
 
@@ -2151,6 +2201,17 @@ fn critical_receive_closed(connection: &impl transport::Connection) -> Error {
     )
 }
 
+fn control_receive_finished(
+    connection: &impl transport::Connection,
+    frames: &FrameDecoder,
+) -> Error {
+    if frames.is_at_frame_boundary() {
+        critical_receive_closed(connection)
+    } else {
+        Error::connection(Code::H3_FRAME_ERROR, "truncated frame")
+    }
+}
+
 #[cfg(test)]
 pub(crate) fn initial_control(
     config: &Config,
@@ -2220,6 +2281,45 @@ impl<C: transport::Connection> Driver<C> {
             role,
             received: None,
         }
+    }
+
+    async fn receive_datagram(&self) -> Result<bool, Error> {
+        let mut read = pin!(self.connection.read_datagram());
+        let datagram = poll_fn(|cx| {
+            let (result, wakers) = {
+                // Serialize the queue snapshot with handing a datagram to the demux.
+                let _read = self.shared.datagram_read.lock();
+                let result = read.as_mut().poll(cx);
+                let wakers = if matches!(result, Poll::Ready(Ok(_))) {
+                    self.shared.datagrams.lock().start_filing();
+                    Vec::new()
+                } else if result.is_pending() && self.shared.datagrams.lock().has_finishing() {
+                    let next = self.connection.next_received_datagram_sequence();
+                    self.shared
+                        .datagrams
+                        .lock()
+                        .finish_through(next.unwrap_or(u64::MAX))
+                } else {
+                    Vec::new()
+                };
+                (result, wakers)
+            };
+            for waker in wakers {
+                waker.wake();
+            }
+            result
+        })
+        .await;
+        let Ok(datagram) = datagram else {
+            return Ok(false);
+        };
+        let sequence = datagram.sequence;
+        self.shared.receive_datagram(datagram, &self.connection)?;
+        let wakers = self.shared.datagrams.lock().datagram_filed(sequence);
+        for waker in wakers {
+            waker.wake();
+        }
+        Ok(true)
     }
 
     pub(super) fn with_received_settings(
@@ -2444,6 +2544,8 @@ impl<C: transport::Connection> Driver<C> {
                 if !ordered {
                     self.write_initial_control(&mut control).await?;
                 }
+                // One registration for the stream's lifetime, not one per wait.
+                let mut stopped = pin!(control.stopped());
                 loop {
                     let next = {
                         let mut state = self.shared.state.lock();
@@ -2487,7 +2589,7 @@ impl<C: transport::Connection> Driver<C> {
                     } else {
                         tokio::select! {
                             _ = self.shared.control_ready.notified() => (),
-                            _ = control.stopped() => return Err(Error::connection(Code::H3_CLOSED_CRITICAL_STREAM, "control stream stopped")),
+                            _ = &mut stopped => return Err(Error::connection(Code::H3_CLOSED_CRITICAL_STREAM, "control stream stopped")),
                         }
                     }
                 }
@@ -2525,34 +2627,10 @@ impl<C: transport::Connection> Driver<C> {
             // The driver is the only QUIC DATAGRAM reader; sessions never race for it.
             let datagrams = async {
                 let mut budget = super::cooperative::Budget::default();
-                loop {
-                    tokio::select! {
-                        datagram = self.connection.read_datagram() => {
-                            let Ok(datagram) = datagram else {
-                                // Connection closure is reported by the other branches.
-                                return std::future::pending().await;
-                            };
-                            self.shared.receive_datagram(datagram, &self.connection)?;
-                        }
-                        () = self.shared.datagram_finishes.notified() => {
-                            // The streams finished so far still get what arrived before their
-                            // ends, all of it queued now: a bounded drain, whatever keeps
-                            // arriving. A stream finishing meanwhile waits for the next round.
-                            let finished = self.shared.take_datagram_finishes();
-                            for _ in 0..self.connection.received_datagrams() {
-                                let Some(Ok(datagram)) =
-                                    self.connection.read_datagram().now_or_never()
-                                else {
-                                    break;
-                                };
-                                self.shared.receive_datagram(datagram, &self.connection)?;
-                                budget.consume().await;
-                            }
-                            self.shared.finish_received_datagrams(finished);
-                        }
-                    }
+                while self.receive_datagram().await? {
                     budget.consume().await;
                 }
+                pending().await
             };
             tokio::select! {
                 error = self.shared.failed() => Err(error),
@@ -2594,10 +2672,9 @@ impl<C: transport::Connection> Driver<C> {
             // tunnel: file them before publishing closure or releasing FIN waiters.
             let mut budget = super::cooperative::Budget::default();
             for _ in 0..self.connection.received_datagrams() {
-                let Some(Ok(datagram)) = self.connection.read_datagram().now_or_never() else {
+                if self.connection.received_datagrams() == 0 || !self.receive_datagram().await? {
                     break;
-                };
-                self.shared.receive_datagram(datagram, &self.connection)?;
+                }
                 budget.consume().await;
             }
             // A final insert can unblock more sections than one scheduling quantum.

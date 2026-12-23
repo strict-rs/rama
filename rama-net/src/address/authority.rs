@@ -23,6 +23,8 @@ use crate::{
 /// credential (the *decoded, logical* layer) call [`UserInfo::to_basic`],
 /// which percent-decodes and validates; [`From<Basic>`](UserInfo) is the
 /// percent-encoding reverse. The two types are kept distinct on purpose.
+/// A leniently parsed userinfo may contain raw URI delimiters; `Display`
+/// quotes `/`, `?`, and `#` so reparsing does not change the host.
 ///
 /// Parsing: an unbracketed IPv6 address never carries a port (`::1:80` is one
 /// address); a port requires brackets (`[::1]:80`).
@@ -493,7 +495,7 @@ impl From<HostWithPort> for Authority {
 impl From<SocketAddress> for Authority {
     #[inline(always)]
     fn from(addr: SocketAddress) -> Self {
-        let SocketAddress { ip_addr, port } = addr;
+        let (ip_addr, port) = (addr.ip_addr(), addr.port());
         Self::new(HostWithOptPort::new_with_port(Host::Address(ip_addr), port))
     }
 }
@@ -502,8 +504,8 @@ impl From<&SocketAddress> for Authority {
     #[inline(always)]
     fn from(addr: &SocketAddress) -> Self {
         Self::new(HostWithOptPort::new_with_port(
-            Host::Address(addr.ip_addr),
-            addr.port,
+            Host::Address(addr.ip_addr()),
+            addr.port(),
         ))
     }
 }
@@ -635,7 +637,9 @@ fn try_from_maybe_borrowed_str(maybe_borrowed: Cow<'_, str>) -> Result<Authority
             };
 
             // try ipv4 first, domain afterwards, then Uninterpreted fallback
-            host = if let Ok(ipv4) = first_part.parse::<Ipv4Addr>() {
+            host = if let Some(ipv4) =
+                crate::address::parse_utils::parse_ipv4_bytes(first_part.as_bytes())
+            {
                 Host::Address(IpAddr::V4(ipv4))
             } else {
                 let mut owned_vec = if user_info.is_some() {
@@ -713,7 +717,7 @@ impl TryFrom<&[u8]> for Authority {
 ///
 /// `PartialEq` / `Eq` / `Hash` follow the same component-wise rules as
 /// the owned [`Authority`] (case-insensitive host via `HostRef`'s impl,
-/// strict equality on userinfo / port), so the two types are
+/// rendered userinfo and exact port), so the two types are
 /// interchangeable as collection keys.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct AuthorityRef<'a> {
@@ -820,10 +824,11 @@ impl<'a> AuthorityRef<'a> {
         port: OptPort,
     ) -> fmt::Result {
         match self.host {
+            HostRef::Name(domain) => writer.write_str(domain.as_str())?,
             HostRef::Address(IpAddr::V6(ip)) => write!(writer, "[{ip}]")?,
             _ => write!(writer, "{}", self.host)?,
         }
-        write!(writer, "{port}")
+        port.write_to(writer)
     }
 
     /// Write this authority's address as `host[:port]`, omitting userinfo.

@@ -146,6 +146,13 @@ fn ech_profile(
     let analysis = Arc::make_mut(profile.captured.as_mut().unwrap());
     let request = analysis.scopes[1].clone();
     let count = scopes.len();
+    // A request is drawn on its connection, so each connection context records the request.
+    let mut contexts: Vec<ConnectionContext> = Vec::new();
+    for (_variants, context) in &scopes {
+        if !contexts.contains(context) {
+            contexts.push(context.clone());
+        }
+    }
     let mut connections = scopes
         .into_iter()
         .zip(1..)
@@ -159,10 +166,23 @@ fn ech_profile(
             )
         })
         .collect::<Vec<_>>();
-    connections.push(request);
+    connections.extend(contexts.into_iter().zip(1..).map(|(context, tag)| {
+        let mut request = request.clone();
+        if let Some(FlowKey::Http { connection, .. }) = &mut request.flow {
+            connection.clone_from(&context);
+        }
+        request.context.flow = request
+            .flow
+            .as_ref()
+            .map(|flow| flow.canonical(MAXIMUM_IDENTITY_BYTES).unwrap().id);
+        request.context.connection = context;
+        request.id.0[1] = tag;
+        request
+    }));
+    let total = connections.len();
     analysis.scopes = connections.into();
     analysis.components.tls_tcp = Some((0..count).collect());
-    analysis.components.h1 = Some((0..=count).collect());
+    analysis.components.h1 = Some((0..total).collect());
     profile
 }
 
@@ -180,6 +200,7 @@ fn ech_select(
                 connection: pin,
                 request: None,
             },
+            offer: VersionOffer::default(),
         },
         ProfileSeed([9; 32]),
         DrawKey([10; 32]),
@@ -188,7 +209,7 @@ fn ech_select(
 
 /// An ordinary TCP connection whose ClientHello offers `protocols` in ALPN, or no ALPN when empty.
 #[cfg(feature = "tls")]
-fn alpn_connection(protocols: &[&[u8]]) -> CanonicalValue {
+pub(super) fn alpn_connection(protocols: &[&[u8]]) -> CanonicalValue {
     let alpn = TlsCapturedExtension {
         id: 16,
         value: TlsCapturedExtensionValue::Protocols(
@@ -232,6 +253,7 @@ fn an_http1_only_offer_draws_a_captured_http1_only_hello() {
                     required: ECH_REQUIRED,
                     flow: flow(ConnectionContext::default(), Version::HTTP_11),
                     pins: VariantPins::default(),
+                    offer: VersionOffer::default(),
                 },
                 seed,
                 key,
@@ -267,6 +289,7 @@ fn an_http1_only_offer_draws_a_captured_http1_only_hello() {
                     required: ECH_REQUIRED,
                     flow: flow(ConnectionContext::default(), Version::HTTP_11),
                     pins: VariantPins::default(),
+                    offer: VersionOffer::default(),
                 },
                 seed,
                 key,
@@ -407,6 +430,27 @@ fn unpaired_inner_alone_is_never_selectable() {
     ));
 }
 
+/// `profile` with its request also recorded under HTTP/1.1.
+fn with_http1_request(mut profile: UserAgentProfile) -> UserAgentProfile {
+    let analysis = Arc::make_mut(profile.captured.as_mut().unwrap());
+    let mut scopes = analysis.scopes.to_vec();
+    let mut request = scopes
+        .iter()
+        .find(|scope| scope.context.flow.is_some())
+        .unwrap()
+        .clone();
+    let flow = flow(request.context.connection.clone(), Version::HTTP_11);
+    request.id = ValueId([0x11; 32]);
+    request.context.flow = Some(flow.canonical(MAXIMUM_IDENTITY_BYTES).unwrap().id);
+    request.flow = Some(flow);
+    let mut h1 = analysis.components.h1.take().unwrap_or_default().to_vec();
+    h1.push(scopes.len());
+    analysis.components.h1 = Some(h1.into());
+    scopes.push(request);
+    analysis.scopes = scopes.into();
+    profile
+}
+
 #[test]
 fn h1_h2_offer_does_not_admit_an_h2_only_profile() {
     let context = ConnectionContext::default();
@@ -426,7 +470,7 @@ fn h1_h2_offer_does_not_admit_an_h2_only_profile() {
             },
             context.clone(),
         ),
-        profile("complete", tcp, context.clone()),
+        with_http1_request(profile("complete", tcp, context.clone())),
     ]
     .into_iter()
     .collect();
@@ -437,6 +481,7 @@ fn h1_h2_offer_does_not_admit_an_h2_only_profile() {
                 required: tcp,
                 flow: flow(context.clone(), Version::HTTP_2),
                 pins: VariantPins::default(),
+                offer: VersionOffer::default(),
             },
             ProfileSeed([41; 32]),
             DrawKey([42; 32]),
@@ -462,6 +507,7 @@ fn h1_h2_offer_does_not_admit_an_h2_only_profile() {
                 required: tcp,
                 flow: flow(context, Version::HTTP_2),
                 pins: VariantPins::default(),
+                offer: VersionOffer::default(),
             },
             ProfileSeed([41; 32]),
             DrawKey([42; 32]),
@@ -490,7 +536,7 @@ fn h1_h2_offer_draws_only_a_connection_scope_with_h2_state() {
     analysis.components.h2 = Some(vec![1, 2].into());
     analysis.components.tls_tcp = Some(vec![0, 1, 2].into());
 
-    let database: UserAgentDatabase = [profile].into_iter().collect();
+    let database: UserAgentDatabase = [with_http1_request(profile)].into_iter().collect();
     let selected = database
         .select(
             &SelectionRequest {
@@ -498,6 +544,7 @@ fn h1_h2_offer_draws_only_a_connection_scope_with_h2_state() {
                 required: tcp,
                 flow: flow(context.clone(), Version::HTTP_2),
                 pins: VariantPins::default(),
+                offer: VersionOffer::default(),
             },
             ProfileSeed([43; 32]),
             DrawKey([44; 32]),
@@ -751,6 +798,7 @@ fn cleartext_selection_draws_only_profiles_with_a_cleartext_connection() {
         required,
         flow: flow(ConnectionContext::default(), Version::HTTP_11),
         pins: VariantPins::default(),
+        offer: VersionOffer::default(),
     };
     // Both admit HTTP/1.1, but only one captured a connection without TLS.
     let tls_only = profile("tls-only", tls, context.clone());
@@ -835,6 +883,7 @@ fn mixed_database_draws_connect_every_profile_without_ech() {
                     required: ECH_REQUIRED,
                     flow: flow(context.clone(), Version::HTTP_11),
                     pins: VariantPins::default(),
+                    offer: VersionOffer::default(),
                 },
                 seed,
                 key,
@@ -952,6 +1001,7 @@ fn readiness_preferences_change_weights_without_excluding_profiles() {
                         required: ECH_REQUIRED,
                         flow: flow(ConnectionContext::default(), Version::HTTP_11),
                         pins: VariantPins::default(),
+                        offer: VersionOffer::default(),
                     },
                     ProfileSeed([byte; 32]),
                     DrawKey([byte; 32]),
@@ -1019,6 +1069,7 @@ fn derived_ech_uses_own_evidence_before_the_nearest_family_version() {
                         connection: Some(captures.pair.id),
                         request: None,
                     },
+                    offer: VersionOffer::default(),
                 },
                 ProfileSeed([9; 32]),
                 DrawKey([10; 32]),
@@ -1071,6 +1122,7 @@ fn pins_filter_profiles_before_readiness_weighting() {
                             connection: Some(captures.baseline.id),
                             request: None,
                         },
+                        offer: VersionOffer::default(),
                     },
                     ProfileSeed([byte; 32]),
                     DrawKey([byte; 32]),
@@ -1209,6 +1261,7 @@ fn request_pins_keep_readiness_weighting_among_compatible_profiles() {
                                 connection: None,
                                 request: Some(request_variant().id),
                             },
+                            offer: VersionOffer::default(),
                         },
                         ProfileSeed([*byte; 32]),
                         DrawKey([*byte; 32]),

@@ -1,13 +1,12 @@
 //! The frames of an established packet: what each one means for this connection, and the
 //! identifiers a NEW_CONNECTION_ID brings with it.
 
-use crate::proto::Peer;
 use std::net::SocketAddr;
 
 use rama_core::telemetry::tracing::{debug, trace, trace_span};
 
 use crate::proto::{
-    Instant, StoredToken,
+    Instant, Peer, StoredToken,
     cid_queue::{InsertError, Retired},
     connection::{
         Connection, ConnectionSide, Event, State,
@@ -170,7 +169,8 @@ impl Connection {
         let mut is_probing_packet = true;
         let mut close = None;
         let mut ack_eliciting = false;
-        for result in frame::Iter::new(payload)? {
+        let mut frames = frame::Iter::new(payload)?;
+        while let Some(result) = frames.next() {
             let frame = result?;
             let span = match frame {
                 Frame::Padding { .. } => continue,
@@ -200,7 +200,7 @@ impl Connection {
             // dispatch can acknowledge packets, retire CIDs, store tokens or validate paths.
             if packet.header.is_0rtt() && !frame.is_allowed_in_0rtt() {
                 let mut err = TransportError::PROTOCOL_VIOLATION("illegal frame type in 0-RTT");
-                err.frame = Some(frame.ty());
+                err.frame = frames.last_type();
                 return Err(err);
             }
             ack_eliciting |= frame.is_ack_eliciting();
@@ -220,11 +220,16 @@ impl Connection {
                     self.read_crypto(now, SpaceId::Data, &frame, allocated)?;
                 }
                 Frame::Stream(frame) => {
+                    let fin = frame.fin.then_some(frame.id);
                     let transmit = if packet.header.is_0rtt() {
                         self.streams.received_early(frame, allocated)?
                     } else {
                         self.streams.received(frame, allocated)?
                     };
+                    if let Some(id) = fin {
+                        let sequence = self.datagrams.next_receive_sequence;
+                        self.recv_stream(id).record_datagram_cutoff(sequence, None);
+                    }
                     if transmit.should_transmit() {
                         self.spaces[SpaceId::Data].pending.max_data = true;
                     }
@@ -275,7 +280,13 @@ impl Connection {
                     self.streams.received_max_streams(dir, count)?;
                 }
                 Frame::ResetStream(frame) => {
-                    if self.streams.received_reset(frame)?.should_transmit() {
+                    let id = frame.id;
+                    let code = frame.error_code;
+                    let transmit = self.streams.received_reset(frame)?;
+                    let sequence = self.datagrams.next_receive_sequence;
+                    self.recv_stream(id)
+                        .record_datagram_cutoff(sequence, Some(code));
+                    if transmit.should_transmit() {
                         self.spaces[SpaceId::Data].pending.max_data = true;
                     }
                 }
@@ -536,7 +547,7 @@ impl Connection {
 ))]
 mod tests {
     use super::*;
-    use crate::proto::{TokenStore, tests::Pair};
+    use crate::proto::{DatagramReceiveFin, TokenStore, tests::Pair};
     use parking_lot::Mutex;
     use rama_core::bytes::Bytes;
     use rama_quic_proto::{
@@ -617,7 +628,7 @@ mod tests {
         let moved = SocketAddr::V6(SocketAddrV6::new(Ipv6Addr::LOCALHOST, 47_312, 0, 0));
         let number = conn.spaces[SpaceId::Data].rx_packet;
         conn.deferred_migration = Some(DeferredMigration {
-            remote: crate::proto::Peer::Network(moved),
+            remote: crate::proto::Peer::from(moved),
             local: Some(alt),
             received_dcid: conn.handshake_cid,
             number,
@@ -637,7 +648,8 @@ mod tests {
         conn.process_payload(now, original, handshake_local, number, packet, None)
             .expect("the packet is processed");
         assert_eq!(
-            conn.path.remote, moved,
+            conn.path.remote,
+            Peer::from(moved),
             "the move the policy allows was followed"
         );
         assert!(!conn.is_closed());
@@ -861,6 +873,156 @@ mod tests {
     }
 
     #[test]
+    fn datagrams_and_fin_in_one_packet_keep_frame_order() {
+        for datagram_first in [true, false] {
+            let mut pair = Pair::default();
+            let (now, conn) = connected(&mut pair, Side::Server);
+            let id = StreamId::new(Side::Client, Dir::Bi, 0);
+            let mut fin = Vec::new();
+            frame::StreamMeta {
+                id,
+                offsets: 0..0,
+                fin: true,
+            }
+            .encode(true, &mut fin);
+            let mut datagram = Vec::new();
+            frame::Datagram {
+                data: Bytes::from_static(b"payload"),
+            }
+            .encode(true, &mut datagram);
+            let mut frames = if datagram_first {
+                [datagram.as_slice(), fin.as_slice()].concat()
+            } else {
+                [fin.as_slice(), datagram.as_slice()].concat()
+            };
+            frames.extend_from_slice(&fin);
+            receive(conn, now, &frames).unwrap();
+            let received = conn.datagrams.recv().unwrap();
+            let cutoff = DatagramReceiveFin::default();
+            let mut stream = conn.recv_stream(id);
+            stream.track_datagram_fin(cutoff.clone());
+            let mut chunks = stream.read(true).unwrap();
+            assert!(chunks.next(1).unwrap().is_none());
+            assert_eq!(
+                received.sequence < cutoff.sequence().unwrap(),
+                datagram_first
+            );
+        }
+    }
+
+    #[test]
+    fn first_peer_receive_end_keeps_its_datagram_cutoff() {
+        for fin_first in [true, false] {
+            let mut pair = Pair::default();
+            let (now, conn) = connected(&mut pair, Side::Server);
+            let id = StreamId::new(Side::Client, Dir::Bi, 0);
+            let mut fin = Vec::new();
+            frame::StreamMeta {
+                id,
+                offsets: 0..0,
+                fin: true,
+            }
+            .encode(true, &mut fin);
+            let mut reset = Vec::new();
+            let code = VarInt::from_u32(0xdead);
+            frame::ResetStream {
+                id,
+                error_code: code,
+                final_offset: VarInt::from_u32(0),
+            }
+            .encode(&mut reset);
+            let (mut frames, second) = if fin_first {
+                (fin, reset)
+            } else {
+                (reset, fin)
+            };
+            frame::Datagram {
+                data: Bytes::from_static(b"payload"),
+            }
+            .encode(true, &mut frames);
+            frames.extend_from_slice(&second);
+
+            receive(conn, now, &frames).unwrap();
+            let datagram = conn.datagrams.recv().unwrap();
+            let cutoff = DatagramReceiveFin::default();
+            let mut stream = conn.recv_stream(id);
+            stream.track_datagram_fin(cutoff.clone());
+            let end = cutoff.end().unwrap();
+            assert_eq!(end.sequence, datagram.sequence);
+            assert_eq!(end.reset, (!fin_first).then_some(code));
+            assert_eq!(stream.received_reset().unwrap(), Some(code));
+        }
+    }
+
+    #[test]
+    fn fin_with_a_gap_records_the_cutoff_before_the_receive_end() {
+        for ordered in [true, false] {
+            for reset in [None, Some(VarInt::from_u32(0xdead))] {
+                let mut pair = Pair::default();
+                let (now, conn) = connected(&mut pair, Side::Server);
+                let id = StreamId::new(Side::Client, Dir::Bi, 0);
+                let mut frames = Vec::new();
+                frame::Datagram {
+                    data: Bytes::from_static(b"before"),
+                }
+                .encode(true, &mut frames);
+                for fin in [true, false] {
+                    frame::StreamMeta {
+                        id,
+                        offsets: 1..2,
+                        fin,
+                    }
+                    .encode(true, &mut frames);
+                    frames.push(b'b');
+                }
+                frame::Datagram {
+                    data: Bytes::from_static(b"after"),
+                }
+                .encode(true, &mut frames);
+                receive(conn, now, &frames).unwrap();
+
+                let tracker = DatagramReceiveFin::default();
+                let mut stream = conn.recv_stream(id);
+                stream.track_datagram_fin(tracker.clone());
+                let mut chunks = stream.read(ordered).unwrap();
+                if ordered {
+                    chunks.next(1).unwrap_err();
+                } else {
+                    assert_eq!(chunks.next(1).unwrap().unwrap().bytes.as_ref(), b"b");
+                }
+                _ = chunks.finalize();
+                let before = conn.datagrams.recv().unwrap();
+                let after = conn.datagrams.recv().unwrap();
+                let cutoff = tracker.sequence().unwrap();
+                assert!(before.sequence < cutoff && after.sequence >= cutoff);
+                assert!(tracker.end().is_none());
+
+                frames.clear();
+                if let Some(error_code) = reset {
+                    frame::ResetStream {
+                        id,
+                        error_code,
+                        final_offset: VarInt::from_u32(2),
+                    }
+                    .encode(&mut frames);
+                } else {
+                    frame::StreamMeta {
+                        id,
+                        offsets: 0..1,
+                        fin: false,
+                    }
+                    .encode(true, &mut frames);
+                    frames.push(b'a');
+                }
+                receive(conn, now, &frames).unwrap();
+                let end = tracker.end().unwrap();
+                assert_eq!(end.sequence, cutoff);
+                assert_eq!(end.reset, reset);
+            }
+        }
+    }
+
+    #[test]
     fn small_received_datagrams_do_not_keep_their_packet_allocated() {
         const WIRE_LEN: usize = 1200;
         for server_receives in [true, false] {
@@ -881,7 +1043,11 @@ mod tests {
                 let (packet, backing) = padded_packet(conn.handshake_cid, &frames, WIRE_LEN);
                 conn.process_payload(now, conn.path.remote, conn.path.local, 0, packet, None)
                     .unwrap();
-                let data = conn.datagrams.recv().expect("the datagram is queued");
+                let data = conn
+                    .datagrams
+                    .recv()
+                    .expect("the datagram is queued")
+                    .payload;
                 assert_eq!(data.as_ref(), vec![9; len]);
                 let at = data.as_ptr() as usize;
                 assert_eq!(
@@ -1021,9 +1187,20 @@ mod tests {
                 };
                 let result =
                     conn.process_payload(now, conn.path.remote, conn.path.local, 0, packet, None);
+                if let Err(error) = &result {
+                    let mut close_wire = Vec::new();
+                    frame::Close::from(error.clone()).encode(&mut close_wire, 1200);
+                    let mut decoded = frame::Iter::new(close_wire.into()).unwrap();
+                    assert!(matches!(
+                        decoded.next().unwrap().unwrap(),
+                        frame::Frame::Close(frame::Close::Connection(close))
+                            if close.frame_type() == Some(ty)
+                    ));
+                }
                 if !result.as_ref().is_err_and(|error| {
                     error.code == TransportErrorCode::PROTOCOL_VIOLATION
                         && error.reason == "illegal frame type in 0-RTT"
+                        && error.frame == Some(ty)
                 }) {
                     mismatches.push((side, ty, result));
                 }

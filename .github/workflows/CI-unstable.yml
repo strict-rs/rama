@@ -7,6 +7,10 @@ env:
   CARGO_TERM_COLOR: always
   RUSTUP_TOOLCHAIN: nightly
   RUST_TOOLCHAIN_NIGHTLY: nightly
+  # https://github.com/rust-lang/rust/issues/167796
+  # Since 2026-12-18, coherence alone cannot prove Send for the HAR worker.
+  # Remove both flags once the default solver accepts it again.
+  NIGHTLY_WORKAROUND: "-Znext-solver=coherence -Zhigher-ranked-assumptions=yes"
   CARGO_INCREMENTAL: 0
   CARGO_PROFILE_TEST_DEBUG: 0
   SEGMENT_DOWNLOAD_TIMEOUT_MINS: 5
@@ -53,11 +57,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: nightly-2026-09-22
           components: miri, rust-src
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: ./.github/actions/install-tools
         with:
           tool: just
       - name: Check ancillary pointer provenance
@@ -75,7 +79,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: beta
           components: rustfmt
@@ -96,7 +100,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: ./.github/actions/install-tools
         with:
           tool: just
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -123,7 +127,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: ./.github/actions/install-tools
         with:
           tool: just
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -165,11 +169,11 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
           targets: aarch64-apple-darwin,x86_64-apple-darwin
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: ./.github/actions/install-tools
         with:
           # v2.1.4 assets were replaced upstream; keep checksum verification intact.
           tool: just,nextest,cargo-sort@2.1.3
@@ -256,7 +260,7 @@ jobs:
           persist-credentials: false
       - uses: ilammy/setup-nasm@72793074d3c8cdda771dba85f6deafe00623038b # v1.5.2
         if: startsWith(matrix.os, 'windows')
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{ matrix.toolchain }}
           components: clippy, rustfmt
@@ -266,7 +270,7 @@ jobs:
           key: ${{ matrix.os }}-${{ matrix.toolchain }}
           # Match CI.yml: beta's per-crate build dirs overflow sccache's rustc argv (os error 206).
           sccache: ${{ startsWith(matrix.os, 'windows') && 'false' || 'true' }}
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: ./.github/actions/install-tools
         with:
           tool: just
       - name: rustfmt
@@ -331,10 +335,10 @@ jobs:
           persist-credentials: false
       - uses: ilammy/setup-nasm@72793074d3c8cdda771dba85f6deafe00623038b # v1.5.2
         if: startsWith(matrix.os, 'windows')
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{ matrix.toolchain }}
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: ./.github/actions/install-tools
         with:
           tool: nextest
       - uses: ./.github/actions/rust-cache
@@ -346,8 +350,9 @@ jobs:
           sccache: ${{ startsWith(matrix.os, 'windows') && 'false' || 'true' }}
       - name: Build tests (${{ matrix.profile }})
         id: build_tests
-        # Cold-cache builds on slow runners need this much; macOS release is the slowest.
-        timeout-minutes: ${{ matrix.profile == 'release' && 200 || 150 }}
+        # Cold-cache builds on slow runners need this much; macOS release is the slowest:
+        # 147 to 173 minutes on most runners, and past 200 on a slow one.
+        timeout-minutes: ${{ matrix.profile == 'release' && 250 || 150 }}
         shell: bash
         run: |
           # Keep resource evidence in the log even if compilation times out.
@@ -417,7 +422,7 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-    - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
       with:
         toolchain: beta
         components: clippy, rustfmt
@@ -518,7 +523,7 @@ jobs:
           persist-credentials: false
       # ASan needs nightly for `-Z sanitizer=address` and a matching
       # `rust-src` so the sanitizer-built std actually compiles.
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: nightly
           components: rust-src
@@ -536,6 +541,8 @@ jobs:
           tools: just
       - name: Run transparent proxy FFI stress tests under ASan and Swift TSan
         working-directory: ./ffi/apple/examples/transparent_proxy
+        env:
+          RUSTFLAGS: ${{ env.NIGHTLY_WORKAROUND }}
         run: just test-e2e-sanitizers
 
   test-ffi-apple-ne-miri:
@@ -556,7 +563,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: nightly-2026-09-22
           components: miri, rust-src
@@ -598,7 +605,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{env.RUST_TOOLCHAIN_NIGHTLY}}
           targets: x86_64-unknown-linux-gnu
@@ -608,15 +615,17 @@ jobs:
           workspaces: fuzz
           env-vars: RUST_TOOLCHAIN
       - name: Install cargo-fuzz
-        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        uses: ./.github/actions/install-tools
         with:
           tool: cargo-fuzz
       - name: Install just
-        uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+        uses: ./.github/actions/install-tools
         with:
           tool: just
       # Every smoke goes through `fuzz/justfile`, the same recipes developers run locally;
       # `RAMA_FUZZ_TARGET` above supplies the pinned triple.
+      - name: Keep the fuzz target flags alongside the nightly workaround
+        run: echo "RUSTFLAGS=$RUSTFLAGS $NIGHTLY_WORKAROUND" >> "$GITHUB_ENV"
       - name: fuzz — ua_parse
         run: just fuzz/ua 30
       - name: fuzz — http_header_x_robots_tag
@@ -711,19 +720,35 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           prune-cache: true
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{env.RUST_TOOLCHAIN_NIGHTLY}}
       - uses: ./.github/actions/rust-cache
         with:
           key: ubuntu-latest-nightly-docsrs-emulation
           env-vars: RUST_TOOLCHAIN
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: ./.github/actions/install-tools
         with:
           tool: just,cargo-docs-rs@1.0.4
+      # Android's jni dependency hits lifetime errors on the same nightly, even
+      # under the old solver. Retry only these diagnostics on the last good
+      # nightly, and resume rolling automatically when the probe succeeds.
       - name: docs.rs per-crate build emulation
+        shell: bash
         run: |
-          just docsrs-check-full
+          rustup target add aarch64-linux-android
+          log="$RUNNER_TEMP/jni-check.log"
+          if RUSTFLAGS="$NIGHTLY_WORKAROUND" cargo check --locked --color never -p jni --target aarch64-linux-android 2>&1 | tee "$log"; then
+            just RUSTFLAGS="-D warnings $NIGHTLY_WORKAROUND" RUSTDOCFLAGS="-D warnings $NIGHTLY_WORKAROUND" docsrs-check-full
+          elif grep -Fq 'error[E0478]' "$log" && grep -Eq '/jni-[0-9.]+/src/refs/cast\.rs' "$log"; then
+            echo "::warning::Using nightly-2026-12-17 for Android JNI lifetime regression"
+            export RUST_TOOLCHAIN_NIGHTLY=nightly-2026-12-17
+            export RUSTUP_TOOLCHAIN="$RUST_TOOLCHAIN_NIGHTLY"
+            rustup toolchain install "$RUST_TOOLCHAIN_NIGHTLY" --profile minimal
+            just docsrs-check-full
+          else
+            exit 1
+          fi
 
   edge-docs:
     # A manual run may name the jobs it wants; any other run takes them all.
@@ -753,7 +778,7 @@ jobs:
           prune-cache: true
       - uses: ilammy/setup-nasm@72793074d3c8cdda771dba85f6deafe00623038b # v1.5.2
         if: startsWith(matrix.os, 'windows')
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{env.RUST_TOOLCHAIN_NIGHTLY}}
       - uses: ./.github/actions/rust-cache
@@ -762,12 +787,12 @@ jobs:
           # Match native/check jobs: Windows sccache can fail to spawn rustc.
           sccache: ${{ startsWith(matrix.os, 'windows') && 'false' || 'true' }}
           env-vars: RUST_TOOLCHAIN
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: ./.github/actions/install-tools
         with:
           tool: just,cargo-docs-rs@1.0.4
       - name: docs.rs settings on the native target
         run: |
-          just docsrs-check-native
+          just RUSTFLAGS="-D warnings ${{ env.NIGHTLY_WORKAROUND }}" RUSTDOCFLAGS="-D warnings ${{ env.NIGHTLY_WORKAROUND }}" docsrs-check-native
 
   refresh-docsrs-bindings:
     permissions:
@@ -787,7 +812,7 @@ jobs:
       with:
         persist-credentials: false
         fetch-depth: 0
-    - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
       with:
         toolchain: ${{env.RUST_TOOLCHAIN_NIGHTLY}}
         components: rustfmt
@@ -795,7 +820,7 @@ jobs:
       with:
         key: macos-latest-nightly-docsrs-bindings
         env-vars: RUST_TOOLCHAIN
-    - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+    - uses: ./.github/actions/install-tools
       with:
         tool: just
     - name: Generate docs.rs Apple bindings
@@ -878,11 +903,11 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-    - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
       with:
         toolchain: stable
         components: rustfmt
-    - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+    - uses: ./.github/actions/install-tools
       with:
         tool: just
     - name: Install kernel headers and libclang
@@ -927,11 +952,11 @@ jobs:
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       with:
         persist-credentials: false
-    - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+    - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
       with:
         toolchain: stable
         components: rustfmt
-    - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+    - uses: ./.github/actions/install-tools
       with:
         tool: just
     - name: Generate TCP info bindings

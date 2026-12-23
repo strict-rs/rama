@@ -31,7 +31,7 @@ use rama::{
             forwarded::GetForwardedHeaderLayer, required_header::AddRequiredResponseHeadersLayer,
             set_header::SetResponseHeaderLayer, trace::TraceLayer,
         },
-        matcher::HttpMatcher,
+        matcher::{HttpMatcher, MethodMatcher},
         server::HttpServer,
         service::web::{
             Router,
@@ -67,6 +67,7 @@ use rama::{
 mod collection;
 mod data;
 mod endpoints;
+mod plaintext;
 mod sites;
 mod state;
 mod storage;
@@ -87,6 +88,14 @@ use crate::utils::{
     rate::opt_per_sec,
     tls::try_new_server_config,
 };
+
+const REPORT_METHODS: MethodMatcher = MethodMatcher::GET
+    .or_method(MethodMatcher::HEAD)
+    .or_method(MethodMatcher::POST)
+    .or_method(MethodMatcher::PUT)
+    .or_method(MethodMatcher::PATCH)
+    .or_method(MethodMatcher::DELETE)
+    .or_method(MethodMatcher::OPTIONS);
 
 const REQUEST_BODY_LIMIT: usize = mib(1);
 
@@ -395,8 +404,6 @@ pub async fn run(
         .with_get("/landing", endpoints::get_landing)
         .with_get("/disconnect", endpoints::get_disconnect)
         // Report and API
-        .with_get("/report", endpoints::get_report)
-        // WS
         .with_match_route(
             "/api/ws",
             HttpMatcher::method_get().or_method_connect(),
@@ -406,12 +413,16 @@ pub async fn run(
             "/api/fetch/number/{number}",
             endpoints::post_api_fetch_number,
         )
-        // Both browser probes deliberately upload data; consume it without
-        // collecting before the metadata-only handlers respond.
+        // Consume uploads without buffering before the metadata-only handlers respond.
         .with_endpoint_layer((
             rama::http::layer::drain_request_body::DrainRequestBodyLayer::new(),
             rama::http::service::web::router::DefaultEndpointLayer::default(),
         ))
+        .with_match_route(
+            "/report",
+            HttpMatcher::method(REPORT_METHODS),
+            endpoints::get_report,
+        )
         .with_post(
             "/api/xml/number/{number}",
             endpoints::post_api_xml_http_request_number,
@@ -662,11 +673,22 @@ where
     type Error = S::Error;
 
     async fn serve(&self, mut req: Request<Body>) -> Result<Self::Output, Self::Error> {
+        let cleartext = req.extensions().contains::<CleartextConnection>();
+        let now = SystemTime::now();
+        if cleartext
+            && self
+                .storage_auth
+                .as_deref()
+                .is_some_and(|secret| plaintext::authorized(&req, secret, None, now))
+        {
+            req.extensions().insert(StorageAuthorized);
+        }
         // A site host receives no storage cookie: a page's site token authorizes it.
-        if let Some(grant) = self
-            .site_tokens
-            .as_ref()
-            .and_then(|tokens| tokens.grant(&req, SystemTime::now()))
+        if !cleartext
+            && let Some(grant) = self
+                .site_tokens
+                .as_ref()
+                .and_then(|tokens| tokens.grant(&req, now))
         {
             if grant.authorized {
                 req.extensions().insert(StorageAuthorized);
@@ -679,6 +701,9 @@ where
                 .filter_map(|(k, v)| {
                     if k.eq_ignore_ascii_case("rama-storage-auth") {
                         if self.storage_auth.as_deref().is_some_and(|expected| {
+                            if cleartext {
+                                return plaintext::authorized(&req, expected, Some(v), now);
+                            }
                             !expected.is_empty()
                                 && expected.len() == v.len()
                                 && memcmp::eq(expected.as_bytes(), v.as_bytes())

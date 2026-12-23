@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use rama_core::error::{BoxError, ErrorContext as _};
 use rama_http_types::{HeaderName, HeaderValue};
+use rama_utils::bytes::is_ows;
 
 use crate::util::{self, Seconds, csv, parse_delta_seconds};
 use crate::{Error, HeaderDecode, HeaderEncode, TypedHeader};
@@ -596,6 +597,9 @@ impl FromStr for KnownDirective {
         if let Some(directive) = canonical {
             return Ok(Self::Known(directive));
         }
+        if let Some(value) = s.strip_prefix("max-age=") {
+            return Ok(Self::from_name(b"max-age", Some(unquote(value))));
+        }
         // directive names are case-insensitive (RFC 9111 §5.2)
         let mut name = [0; MAX_DIRECTIVE_NAME_LEN];
         let mut len = 0_usize;
@@ -606,7 +610,7 @@ impl FromStr for KnownDirective {
                 value = s.get(idx.saturating_add(1)..).map(unquote);
                 break;
             }
-            if matches!(byte, b' ' | b'\t') {
+            if is_ows(byte) {
                 spaced = true;
                 continue;
             }

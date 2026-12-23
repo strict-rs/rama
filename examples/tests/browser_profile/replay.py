@@ -24,7 +24,7 @@ from qpack_fields_wire import (
     compare_replay_policy,
     sections_from_wire,
 )
-from fixture_process import running, wait_ready
+from fixture_process import running, wait_ready, websocket_echo
 from flow_bodies import WEBSOCKET_PROBE
 from flows import (
     FLOWS,
@@ -121,19 +121,7 @@ def run_replay(
             )
         return
 
-    with running(command, log, environment, stdin=subprocess.PIPE) as process:
-        try:
-            process.stdin.write((websocket_probe + "\n").encode())
-            process.stdin.flush()
-            code = process.wait(timeout=timeout)
-            if code:
-                raise subprocess.CalledProcessError(code, command)
-        finally:
-            process.stdin.close()
-    require(
-        log.read_text().splitlines().count(websocket_probe) == 1,
-        "CLI WebSocket echo missing or repeated",
-    )
+    websocket_echo(command, log, websocket_probe, environment=environment, timeout=timeout)
 
 
 def connection_protocol(capture):
@@ -165,6 +153,7 @@ def compare_native_connections(
     *,
     replay=False,
     same_traffic_native=False,
+    collector_bootstrap=False,
     operations=None,
 ):
     """Check this journey, optionally attributing its own collected snapshots.
@@ -199,6 +188,7 @@ def compare_native_connections(
                 headers,
                 sequence_evidence(data, port),
                 replay=replay,
+                collector_bootstrap=collector_bootstrap,
                 native_sequences=(
                     response_sequences(
                         data,
@@ -656,6 +646,7 @@ def verify_tls_replay(
             replay.headers,
             plan,
             same_traffic_native=True,
+            collector_bootstrap=True,
             **replay_operation_args,
         )
         h3_flows = set(operations.roles("h3"))
@@ -664,7 +655,7 @@ def verify_tls_replay(
             replay.headers,
             sections,
             expected_flows=h3_flows,
-            connection_joints=replay_connections["h3"]["connection_joints"],
+            connection_joints=replay_connections["h3"]["bootstrap_joints"],
             **replay_operation_args,
         )
         qpack_policy = compare_replay_policy(

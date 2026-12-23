@@ -21,7 +21,12 @@
 //! # Ok::<(), rama_net::ip::IpPacketError>(())
 //! ```
 
+pub mod dispatch;
+pub mod fragment;
 pub mod icmp;
+#[cfg(feature = "std")]
+#[cfg_attr(docsrs, doc(cfg(feature = "std")))]
+pub mod io;
 
 mod protocol;
 pub use protocol::IpProtocol;

@@ -5,7 +5,7 @@ use rama_core::{
     Layer, Service,
     error::{BoxError, BoxErrorExt as _, ErrorContext as _},
     extensions::ExtensionsRef,
-    io::{Bridge, DatagramIo},
+    io::Bridge,
     telemetry::tracing,
 };
 use rama_net::{
@@ -18,6 +18,7 @@ use rama_utils::macros::define_inner_service_accessors;
 mod recovery;
 pub use recovery::{DatagramForwardRecovery, DatagramReplacementConnector};
 
+use super::DatagramBridge;
 use crate::{DatagramSocket, UdpPacketSocket, UdpSocketConfig, socket::udp_connect_target};
 
 /// Connects a [`UdpPacketSocket`] to the request's IP target, configured by its
@@ -51,7 +52,7 @@ impl Service<ConnectRequest> for UdpConnector {
     async fn serve(&self, request: ConnectRequest) -> Result<Self::Output, Self::Error> {
         let target = request
             .connector_target()
-            .unwrap_or_else(|| request.authority.clone());
+            .unwrap_or_else(|| ConnectorTarget::Authority(request.authority.clone()));
         let peer = udp_connect_target(target, Some(&request.extensions))?;
         let conn = self
             .config
@@ -92,7 +93,7 @@ pub trait DatagramBridgeInput: Send + 'static {
 impl<S: DatagramSocket + ExtensionsRef + Send + 'static> DatagramBridgeInput for S {
     type Ingress = S;
     type Bridged<Egress>
-        = Bridge<DatagramIo<S>, DatagramIo<Egress>>
+        = DatagramBridge<S, Egress>
     where
         Egress: Send + 'static;
 
@@ -106,7 +107,7 @@ impl<S: DatagramSocket + ExtensionsRef + Send + 'static> DatagramBridgeInput for
 }
 
 /// Connects an egress socket for each ingress association, with a pluggable connector, and
-/// hands both to the inner service as a [`Bridge`] of two [`DatagramIo`] sides.
+/// hands both to the inner service as a [`DatagramBridge`].
 ///
 /// The egress socket is created by the connector, so a platform that must bind or mark it
 /// before it connects supplies its own. The target is fixed, or the association's
@@ -244,12 +245,13 @@ impl<S, C> DatagramToProxyBridge<S, C> {
         let target = match &self.address_provider {
             AddressProvider::Static(target) => target.clone(),
             AddressProvider::ExtensionConnectorTarget => {
-                let Some(ConnectorTarget(target)) = ingress.extensions().get_ref().cloned() else {
+                let Some(target) = ingress.extensions().get_ref::<ConnectorTarget>() else {
                     return Err(BoxError::from_static_str(
                         "datagram bridge needs a ConnectorTarget in the association's extensions",
                     ));
                 };
-                target
+                // The fork inherits the target, so the dial still sees its socket address.
+                target.as_authority().into_owned()
             }
         };
         tracing::trace!("connect the egress of a datagram association: target = {target}");

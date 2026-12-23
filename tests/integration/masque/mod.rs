@@ -106,6 +106,7 @@ use std::{
 };
 use tokio::{net::UdpSocket, task::JoinHandle, time::timeout};
 
+mod cross_version;
 mod matrix;
 pub(crate) mod transparent;
 mod tunnel_resilience;
@@ -632,11 +633,22 @@ async fn echo(socket: &mut ConnectUdpSocket, payload: &[u8]) {
     assert_eq!(received.as_ref(), payload);
 }
 
-/// The tunnel runs on the named carrier: only native HTTP/3 datagrams limit payloads below
-/// what UDP carries.
-fn assert_carrier(socket: &ConnectUdpSocket, carrier: Carrier) {
+/// A CONNECT response can arrive before the control stream finishes exchanging
+/// SETTINGS. Until then even a native-capable session uses capsules.
+async fn assert_carrier(socket: &ConnectUdpSocket, carrier: Carrier) {
     if carrier == Carrier::Http3Datagram {
-        assert!(socket.max_payload() < 1500, "{carrier:?}: native datagrams");
+        timeout(Duration::from_secs(5), async {
+            while socket.max_payload() == MAX_UDP_PAYLOAD {
+                tokio::time::sleep(Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .expect("HTTP/3 datagrams negotiated within 5s");
+        let max = socket.max_payload();
+        assert!(
+            (1..1500).contains(&max),
+            "{carrier:?}: native payload limit {max}"
+        );
     } else {
         assert_eq!(
             socket.max_payload(),
@@ -685,10 +697,8 @@ async fn tunnels_relay_udp_on_every_carrier_and_template() {
                 for payload in [&b"hello"[..], b"", &[7; 1000]] {
                     echo(&mut socket, payload).await;
                 }
-                if carrier == Carrier::Http3Datagram {
-                    assert!(socket.max_payload() < 1500, "{label}: native datagrams");
-                } else {
-                    assert_eq!(socket.max_payload(), MAX_UDP_PAYLOAD, "{label}: capsules");
+                assert_carrier(&socket, carrier).await;
+                if carrier != Carrier::Http3Datagram {
                     // Capsules carry what native QUIC datagrams cannot.
                     echo(&mut socket, &[9; 4000]).await;
                 }
@@ -727,7 +737,7 @@ async fn tunnels_share_one_connection_except_on_http1() {
                 let MaybeProxied::Proxied { conn: socket } = conn else {
                     panic!("{carrier:?}: a MASQUE route must tunnel");
                 };
-                assert_carrier(&socket, carrier);
+                assert_carrier(&socket, carrier).await;
                 sockets.push(socket);
             }
             // All tunnels send before any receives, so a misrouted payload would show.
@@ -777,7 +787,7 @@ async fn names_resolve_at_the_proxy() {
             )
             .await;
             let target =
-                HostWithPort::try_from(format!("localhost:{}", target.port).as_str()).unwrap();
+                HostWithPort::try_from(format!("localhost:{}", target.port()).as_str()).unwrap();
             let mut socket = open_tunnel(
                 WeakScope::detached(),
                 &proxy_address("h3+udp://", proxy),
@@ -787,7 +797,7 @@ async fn names_resolve_at_the_proxy() {
             .await
             .unwrap();
             echo(&mut socket, b"by name").await;
-            assert_carrier(&socket, carrier);
+            assert_carrier(&socket, carrier).await;
         }
     })
     .await
@@ -804,7 +814,7 @@ async fn the_default_policy_refuses_loopback_with_proxy_status() {
         for carrier in Carrier::ALL {
             let request = connect_udp_request(
                 &proxy,
-                &ConnectUdpTarget::new(target.ip_addr.into(), target.port.try_into().unwrap()),
+                &ConnectUdpTarget::new(target.ip_addr().into(), target.port().try_into().unwrap()),
                 carrier.version(),
             )
             .unwrap();
@@ -853,7 +863,7 @@ async fn the_policy_sees_the_authenticated_user_on_every_carrier() {
                 .await
                 .unwrap_or_else(|error| panic!("{carrier:?}: {error}"));
             echo(&mut socket, b"john").await;
-            assert_carrier(&socket, carrier);
+            assert_carrier(&socket, carrier).await;
 
             let anonymous = proxy_address("h3+udp://", proxy);
             let error = open_tunnel(WeakScope::detached(), &anonymous, target, carrier.version())
@@ -889,7 +899,7 @@ async fn a_tunnel_holds_its_place_until_it_ends_on_every_carrier() {
             let mut first = open_tunnel(WeakScope::detached(), &proxy, target, carrier.version())
                 .await
                 .unwrap_or_else(|error| panic!("{carrier:?}: {error}"));
-            assert_carrier(&first, carrier);
+            assert_carrier(&first, carrier).await;
             echo(&mut first, b"first").await;
             assert_eq!(limits.live_tunnels(), 1, "{carrier:?}");
 
@@ -942,7 +952,7 @@ async fn a_silent_target_receives_only_the_first_reply_allowance_on_every_carrie
             let socket = open_tunnel(WeakScope::detached(), &proxy, target, carrier.version())
                 .await
                 .unwrap_or_else(|error| panic!("{carrier:?}: {error}"));
-            assert_carrier(&socket, carrier);
+            assert_carrier(&socket, carrier).await;
             let before = received.load(Ordering::SeqCst);
             let mut sender = socket.payload_sender();
             for _ in 0..8 {
@@ -1000,7 +1010,7 @@ async fn a_principals_tunnels_share_its_budget_across_connections_on_every_carri
             let second = open_tunnel(WeakScope::detached(), &proxy, target, carrier.version())
                 .await
                 .unwrap_or_else(|error| panic!("{carrier:?}: {error}"));
-            assert_carrier(&first, carrier);
+            assert_carrier(&first, carrier).await;
             for socket in [&first, &second] {
                 let mut sender = socket.payload_sender();
                 for _ in 0..5 {
@@ -1071,7 +1081,7 @@ async fn an_unreachable_target_closes_the_tunnel() {
             )
             .await
             .unwrap();
-            assert_carrier(&socket, carrier);
+            assert_carrier(&socket, carrier).await;
             let mut sender = socket.payload_sender();
             let ended = timeout(Duration::from_secs(10), async {
                 loop {
@@ -1213,7 +1223,7 @@ async fn http3_runs_through_a_masque_proxy_on_every_carrier() {
             .await;
             let proxy = with_version(proxy_address("h3+udp://", proxy), carrier.version());
             let client = tunneling_client(WeakScope::detached());
-            for host in [origin.to_string(), format!("localhost:{}", origin.port)] {
+            for host in [origin.to_string(), format!("localhost:{}", origin.port())] {
                 assert_eq!(
                     get_through(&client, &host, &proxy).await,
                     "HTTP/3.0 origin",
@@ -1291,7 +1301,7 @@ async fn the_masque_builder_step_tunnels_masque_routes_only() {
         // Without a route the connection dials the origin over a UDP socket of its own.
         let request = Request::builder()
             .version(Version::HTTP_3)
-            .uri(format!("https://localhost:{}/", origin.port))
+            .uri(format!("https://localhost:{}/", origin.port()))
             .body(Body::empty())
             .unwrap();
         request
@@ -1369,7 +1379,8 @@ async fn quic_relay(
     let forward =
         DatagramForwardService::new(NonZeroUsize::new(kib(64)).unwrap(), EcnPolicy::Discard)
             .with_packet_errors(PacketErrorPolicy::DropPacketLocal);
-    let bridge = DatagramToProxyBridge::new(forward, target).with_connector(connector);
+    let bridge = DatagramToProxyBridge::new(forward, Into::<HostWithPort>::into(target))
+        .with_connector(connector);
     let service = AddInputExtensionLayer::new(ProxyRoute::Proxy(with_version(proxy, outer)))
         .into_layer(bridge);
     let demux = DatagramDemux::new(socket, demux_config());
@@ -1491,8 +1502,10 @@ async fn quic_mitm_with(
             forward.serve(input).await.map_err(BoxError::from)
         }),
     );
+    let bridge = DatagramToProxyBridge::new(inspect, Into::<HostWithPort>::into(upstream))
+        .with_connector(tunnels);
     let association = AddInputExtensionLayer::new(ProxyRoute::Proxy(with_version(proxy, outer)))
-        .into_layer(DatagramToProxyBridge::new(inspect, upstream).with_connector(tunnels));
+        .into_layer(bridge);
     let socket = UdpPacketSocket::bind(SocketAddress::local_ipv4(0))
         .await
         .unwrap();
@@ -1520,7 +1533,7 @@ async fn a_quic_mitm_egresses_through_masque_on_every_carrier() {
             // A name the MITM terminates, and an IP literal (no server name) it forwards. Each
             // from its own client socket: the MITM's association is the address pair.
             for (host, intercepted) in [
-                (format!("localhost:{}", mitm.port), true),
+                (format!("localhost:{}", mitm.port()), true),
                 (mitm.to_string(), false),
             ] {
                 let client = http_client(WeakScope::detached());
@@ -1665,7 +1678,7 @@ async fn a_mitm_egress_tunnel_too_small_for_quic_refuses_before_any_handshake() 
         let client = http_client(WeakScope::detached());
         let request = Request::builder()
             .version(Version::HTTP_3)
-            .uri(format!("https://localhost:{}/", mitm.port))
+            .uri(format!("https://localhost:{}/", mitm.port()))
             .body(Body::empty())
             .unwrap();
         request
@@ -1703,7 +1716,7 @@ async fn a_custom_relay_gets_the_tunnel_with_its_target() {
                         .ingress
                         .extensions()
                         .get_ref::<ConnectorTarget>()
-                        .map(|target| target.0.clone());
+                        .map(|target| target.as_authority().into_owned());
                     ConnectUdpRelay::new().serve(bridge).await
                 }
             },

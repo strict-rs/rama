@@ -205,13 +205,13 @@ endpoint on that leg.
 
 ## Install
 
-The latest release on crates.io is `0.4.0`. This page follows the `main` branch,
-so some commands are not in that release yet, such as `rama inspect` and `rama ua`.
+The commands below target Rama CLI `0.5.0`, which includes `rama inspect`
+and `rama ua`.
 
 ### Cargo
 
 ```sh
-cargo install rama-cli@0.4.0
+cargo install rama-cli@0.5.0
 ```
 
 This will install `rama-cli` from source and make it available
@@ -220,7 +220,7 @@ a pre-built binary when available for your platform you can do so
 using [`cargo binstall`](https://github.com/cargo-bins/cargo-binstall):
 
 ```sh
-cargo binstall rama-cli@0.4.0
+cargo binstall rama-cli@0.5.0
 ```
 
 ### Pre-Built Binaries
@@ -236,9 +236,6 @@ brew install plabayo/rama/rama
 > Contributions to the homebrew distributions can be made via
 > <https://github.com/plabayo/homebrew-rama>.
 
-In case you run on a platform for which we do not have (correct) package manager support yet,
-you can also download the archive with the ease of running a script.
-
 #### Windows
 
 On windows you can install and update the rama CLI tool using `winget`:
@@ -250,9 +247,26 @@ winget install Plabayo.Rama
 See the `winget` docs on how to uninstall, update and do anything else
 that this tool offers you.
 
+#### Linux (Snap)
+
+On Ubuntu and other Linux distributions with [snapd](https://snapcraft.io/docs/installing-snapd)
+you can install [Rama](https://snapcraft.io/rama) on amd64 and arm64.
+
+```sh
+sudo snap install rama
+rama --version
+```
+
+The snap updates automatically. To check for updates now, run `sudo snap refresh rama`.
+
+The snap uses strict confinement. It can connect to the network and listen for
+connections. For certificates and configuration files, use a non-hidden directory
+in your home directory. If you need access to hidden files or system paths,
+use the archive installation below.
+
 #### Unix
 
-Using this approach you can install it using `curl`
+To install the release archive directly, use `curl`
 
 ```
 curl https://raw.githubusercontent.com/plabayo/rama/main/rama-cli/scripts/install.sh | bash
@@ -269,7 +283,7 @@ opting in to pre-releases or pinning a specific version:
 
 ```
 curl https://raw.githubusercontent.com/plabayo/rama/main/rama-cli/scripts/install.sh | bash -s -- --pre
-curl https://raw.githubusercontent.com/plabayo/rama/main/rama-cli/scripts/install.sh | bash -s -- --version 0.4.0
+curl https://raw.githubusercontent.com/plabayo/rama/main/rama-cli/scripts/install.sh | bash -s -- --version 0.5.0
 ```
 
 ## Docker

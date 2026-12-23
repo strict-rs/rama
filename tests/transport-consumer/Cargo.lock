@@ -117,9 +117,9 @@ checksum = "107d767ae7f210ff0fc54d5c3a5b82d419af40bac5d038cc0a8a85c1c9720d0c"
 
 [[package]]
 name = "aws-lc-fips-sys"
-version = "0.14.5"
+version = "0.14.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "dfa0ffe01f3c85198921a70db6b77a5f20ad33c7e39199b3e863ecc82f086765"
+checksum = "708c33c9f830c40f2960065e1aaf8ffb6876b9a1fbf1d16fbbeb6be6aa9dcbfd"
 dependencies = [
  "bindgen",
  "cc",
@@ -196,9 +196,9 @@ checksum = "3ded4057c258ba199e2d26386d3af3780957ecaee6c4ef4041c6b4b8b97c0b06"
 
 [[package]]
 name = "block-buffer"
-version = "0.12.2"
+version = "0.12.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b0f73270c90b44a606fe795a9343b4dcdde2ba004e100a2657480afc6c70dfd7"
+checksum = "43e7eabd7bc4da18c621ff9b7b3c6709f373bc4894616cdc37a72d4cf98b5e88"
 dependencies = [
  "hybrid-array",
 ]
@@ -230,9 +230,9 @@ dependencies = [
 
 [[package]]
 name = "cc"
-version = "1.14.0"
+version = "1.15.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e2c83b047f9bcb5587644e37662f4d130495e397921920a78a9f7508bb9f9fc9"
+checksum = "6bcc41d6ea6a5a81790848dd0b869637a838ca83a3947105d9d9e415cb25f915"
 dependencies = [
  "find-msvc-tools",
  "jobserver",
@@ -527,9 +527,9 @@ dependencies = [
 
 [[package]]
 name = "fearless_simd"
-version = "1.3.0"
+version = "1.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6a7107516a8be9a4ffe92495f3dbfe04348be0ad18f17c67a1d846511f99e599"
+checksum = "f01f72121f35ff82c86494a151be666e9f76c6614e4b30a98db901247630d908"
 
 [[package]]
 name = "find-msvc-tools"
@@ -890,9 +890,9 @@ checksum = "20870f649af7073d53e38067b2a84312175d56ea15217e1b15bc83506ec50afb"
 
 [[package]]
 name = "libc"
-version = "0.2.191"
+version = "0.2.192"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "65cd87c9a6d60536580b316ad985726104730a5151c99845f2490428ef91240a"
+checksum = "8cccbe505377e09edd634cc071be482879f2a2c6e8503a71693da34dba924308"
 
 [[package]]
 name = "libloading"
@@ -1212,9 +1212,9 @@ dependencies = [
 
 [[package]]
 name = "psl"
-version = "2.1.280"
+version = "2.1.282"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "81994f2abe983e828d924803ec8acc3b2067d080b48315f7a636315b127075c4"
+checksum = "0bf7811e8f288c4e51712d00e1955e7eae0088155411f0c546bef88d11d00485"
 dependencies = [
  "psl-types",
 ]
@@ -1252,7 +1252,7 @@ dependencies = [
 
 [[package]]
 name = "rama-core"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "ahash",
  "asynk-strim",
@@ -1278,7 +1278,7 @@ dependencies = [
 
 [[package]]
 name = "rama-crypto"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "ahash",
  "aws-lc-rs",
@@ -1311,7 +1311,7 @@ dependencies = [
 
 [[package]]
 name = "rama-dns"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -1334,14 +1334,14 @@ dependencies = [
 
 [[package]]
 name = "rama-error"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "tokio",
 ]
 
 [[package]]
 name = "rama-http"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "ahash",
  "base64",
@@ -1364,7 +1364,6 @@ dependencies = [
  "rama-utils",
  "rand",
  "serde",
- "serde_html_form",
  "serde_json",
  "tokio",
  "uuid",
@@ -1372,7 +1371,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-core"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "ahash",
  "atomic-waker",
@@ -1396,7 +1395,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-headers"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "ahash",
  "base64",
@@ -1414,7 +1413,7 @@ dependencies = [
 
 [[package]]
 name = "rama-http-types"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "bytes",
  "fnv",
@@ -1443,7 +1442,7 @@ dependencies = [
 
 [[package]]
 name = "rama-json"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "fearless_simd",
  "itoa",
@@ -1457,7 +1456,7 @@ dependencies = [
 
 [[package]]
 name = "rama-macros"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "proc-macro-crate",
  "proc-macro2",
@@ -1467,7 +1466,7 @@ dependencies = [
 
 [[package]]
 name = "rama-net"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -1477,6 +1476,7 @@ dependencies = [
  "const_format",
  "core-foundation",
  "csv",
+ "indexmap",
  "ipnet",
  "itertools",
  "itoa",
@@ -1499,12 +1499,13 @@ dependencies = [
  "serde_html_form",
  "socket2",
  "tokio",
+ "typeid",
  "windows-sys 0.101.0",
 ]
 
 [[package]]
 name = "rama-quic-proto"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "rama-core",
  "rama-utils",
@@ -1514,7 +1515,7 @@ dependencies = [
 
 [[package]]
 name = "rama-tls"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "ahash",
  "arc-swap",
@@ -1538,7 +1539,7 @@ dependencies = [
 
 [[package]]
 name = "rama-tls-rustls"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "moka",
  "pin-project-lite",
@@ -1571,7 +1572,7 @@ dependencies = [
 
 [[package]]
 name = "rama-unix"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "libc",
  "pin-project-lite",
@@ -1583,7 +1584,7 @@ dependencies = [
 
 [[package]]
 name = "rama-utils"
-version = "0.5.1"
+version = "0.6.0"
 dependencies = [
  "atomic-waker",
  "base64",
@@ -1933,9 +1934,9 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "smallvec"
-version = "1.16.6"
+version = "1.16.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 dependencies = [
  "serde",
 ]
@@ -2087,9 +2088,9 @@ dependencies = [
 
 [[package]]
 name = "tokio"
-version = "1.54.2"
+version = "1.55.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f7702d3d4e86c25d85d951165f46c3ca888d603a63ed730268bec62f60d67312"
+checksum = "ecb21a858e7bdbe77dd1bc4a733743458aa1264d26f127ee7de297c57de2af1e"
 dependencies = [
  "bytes",
  "libc",
@@ -2098,7 +2099,7 @@ dependencies = [
  "signal-hook-registry",
  "socket2",
  "tokio-macros",
- "windows-sys 0.61.2",
+ "windows-link 0.101.0",
 ]
 
 [[package]]
@@ -2159,9 +2160,9 @@ dependencies = [
 
 [[package]]
 name = "toml_edit"
-version = "0.25.21+spec-1.1.0"
+version = "0.25.22+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "88497dab46de5bf343ec66b05c251e48c6213f3e9170c70a70a823f7abe886a4"
+checksum = "6b9e2f174230a9e221833335599d494f42b5888d57ba05bad4ea1eea52708a79"
 dependencies = [
  "indexmap",
  "toml_datetime",
@@ -2238,6 +2239,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e421abadd41a4225275504ea4d6566923418b7f05506fbc9c0fe86ba7396114b"
 
 [[package]]
+name = "typeid"
+version = "1.0.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bc7d623258602320d5c55d1bc22793b57daff0ec7efc270ea7d55ce1d5f5471c"
+
+[[package]]
 name = "typenum"
 version = "1.20.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2275,9 +2282,9 @@ checksum = "8ecb6da28b8a351d773b68d5825ac39017e680750f980f3a1a85cd8dd28a47c1"
 
 [[package]]
 name = "uuid"
-version = "1.29.3"
+version = "1.30.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3c14b15dffa2f4bd712103e857140aa04a4f2ff6e955c77d7eb8e53ee02a3b64"
+checksum = "22fba122fa19a06b197404c06a270ca3f71336b6be37e3caacbb1f8060bd844b"
 dependencies = [
  "getrandom 0.4.4",
  "js-sys",

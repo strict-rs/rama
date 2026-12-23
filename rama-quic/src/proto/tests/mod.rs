@@ -20,7 +20,14 @@ use rama_quic_proto::{
     frame::{ApplicationClose, ConnectionClose, Datagram, Frame, FrameStruct},
     packet::{Header, InitialHeader, PacketNumber},
     transport_parameters::TransportParameters,
+    version::LongKind::ZeroRtt,
 };
+#[cfg(feature = "boring")]
+use rama_tls::{SupportedGroup, client::TlsClientConfig, server::TlsServerConfig};
+#[cfg(feature = "boring")]
+use rama_tls_boring::{client::BoringClientConfigExt, server::BoringServerConfigExt};
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
+use rama_tls_rustls::dep::rustls::NamedGroup;
 use rama_utils::octets;
 use rand::Rng;
 use rustc_hash::FxHashMap;
@@ -33,6 +40,8 @@ use crate::proto::{
     shared::{ConnectionEventInner, EndpointEvent, EndpointEventInner},
     token::reset_token,
 };
+#[cfg(feature = "boring")]
+use crate::test_helpers;
 pub(crate) mod util;
 pub(crate) use util::Pair;
 use util::*;
@@ -65,8 +74,6 @@ mod validation;
 mod version;
 mod zero_cid_routes;
 
-#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
-use rama_tls_rustls::dep::rustls::NamedGroup;
 #[cfg(all(target_family = "wasm", target_os = "unknown"))]
 use wasm_bindgen_test::wasm_bindgen_test as test;
 
@@ -1749,6 +1756,200 @@ fn server_reports_negotiated_alpn_after_hello_retry() {
     assert!(ready);
 }
 
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
+#[test]
+fn hello_retry_request_stops_early_transmission_before_handshake_completes() {
+    let provider = crypto::rustls::configured_provider();
+    let mut first = (*provider).clone();
+    first
+        .kx_groups
+        .retain(|group| group.name() == NamedGroup::X25519);
+    let mut second = (*provider).clone();
+    second
+        .kx_groups
+        .retain(|group| group.name() == NamedGroup::secp256r1);
+    let mut client = (*provider).clone();
+    client
+        .kx_groups
+        .retain(|group| matches!(group.name(), NamedGroup::X25519 | NamedGroup::secp256r1));
+    client
+        .kx_groups
+        .sort_by_key(|group| group.name() != NamedGroup::X25519);
+
+    let first = ServerConfig::with_crypto(Arc::new(server_crypto_with_provider(
+        Arc::new(first),
+        None,
+        None,
+    )));
+    let second = ServerConfig::with_crypto(Arc::new(server_crypto_with_provider(
+        Arc::new(second),
+        None,
+        None,
+    )));
+    let client = ClientConfig::new(Arc::new(client_crypto_with_provider(
+        Arc::new(client),
+        None,
+        None,
+    )));
+    check_hello_retry_stops_early_transmission(first, second, client);
+}
+
+#[cfg(feature = "boring")]
+#[test]
+fn hello_retry_request_stops_early_transmission_after_group_change() {
+    let alpn = || [b"rama-quic-test".as_slice().into()].into_iter().collect();
+    let server = |group| {
+        let tls = TlsServerConfig::new()
+            .with_server_auth(CERTIFIED_KEY.clone())
+            .with_alpn(alpn())
+            .with_supported_groups(vec![group]);
+        ServerConfig::with_crypto(Arc::new(
+            crypto::boring::QuicServerConfig::from_rama(&tls, test_helpers::options()).unwrap(),
+        ))
+    };
+    let tls = TlsClientConfig::new()
+        .try_with_server_trust_anchors([CERTIFIED_KEY.cert_chain[0].clone()])
+        .unwrap()
+        .with_alpn(alpn())
+        .with_key_shares(vec![SupportedGroup::X25519])
+        .with_supported_groups(vec![SupportedGroup::X25519, SupportedGroup::SECP256R1]);
+    let client = ClientConfig::new(Arc::new(
+        crypto::boring::QuicClientConfig::from_rama(&tls, test_helpers::options()).unwrap(),
+    ));
+    check_hello_retry_stops_early_transmission(
+        server(SupportedGroup::X25519),
+        server(SupportedGroup::SECP256R1),
+        client,
+    );
+}
+
+fn check_hello_retry_stops_early_transmission(
+    first: ServerConfig,
+    second: ServerConfig,
+    mut config: ClientConfig,
+) {
+    let mut pair = Pair::new(
+        Arc::new(EndpointConfig::try_with_rand_key().unwrap()),
+        first,
+    );
+    let original = pair.begin_connect(config.clone());
+    pair.drive();
+    pair.server.assert_accept();
+    let now = pair.time;
+    pair.client_conn_mut(original)
+        .close(now, 0u32.into(), Bytes::new());
+    pair.drive();
+
+    pair.server
+        .endpoint
+        .set_server_config(Some(Arc::new(second)));
+    let capture = qlog::Capture::default();
+    config.set_transport_config(capture.transport(pair.time));
+    let client = pair.begin_connect(config);
+    assert!(pair.client_conn_mut(client).has_0rtt());
+    let stream = pair.client_streams(client).open(Dir::Uni).unwrap();
+    pair.client_send(client, stream).write(b"first").unwrap();
+    pair.drive_client();
+    pair.drive_server();
+    let packets_before_retry = pair.client_sent.len();
+    pair.client_send(client, stream).write(b"second").unwrap();
+    pair.drive_client();
+    assert!(pair.client_conn_mut(client).is_handshaking());
+    assert!(
+        pair.client_sent[..packets_before_retry]
+            .iter()
+            .flat_map(|datagram| &datagram.packets)
+            .any(|packet| matches!(packet.long_kind(), Some(ZeroRtt)))
+    );
+    assert!(
+        !pair.client_sent[packets_before_retry..]
+            .iter()
+            .flat_map(|datagram| &datagram.packets)
+            .any(|packet| matches!(packet.long_kind(), Some(ZeroRtt)))
+    );
+    pair.drive();
+    assert!(!pair.client_conn_mut(client).accepted_0rtt());
+    assert!(pair.client_conn_mut(client).handshake_confirmed());
+    let stream = pair.client_streams(client).open(Dir::Uni).unwrap();
+    pair.client_send(client, stream)
+        .write(b"established")
+        .unwrap();
+    pair.drive();
+    let sent = capture.events("quic:packet_sent");
+    let numbers = |kind| {
+        sent.iter().filter_map(move |event| {
+            let header = &event["data"]["header"];
+            (header["packet_type"] == kind).then(|| header["packet_number"].as_u64().unwrap())
+        })
+    };
+    let largest_early = numbers("0RTT").max().unwrap();
+    let first_established = numbers("1RTT").next().unwrap();
+    assert!(first_established > largest_early);
+}
+
+#[cfg(any(feature = "rustls-aws-lc", feature = "rustls-openssl"))]
+#[test]
+fn split_server_flight_keeps_datagrams_only_if_resumption_can_succeed() {
+    for accept in [false, true] {
+        let mut pair = Pair::default();
+        let config = client_config();
+        let (original, _) = pair.connect_with(config.clone());
+        let now = pair.time;
+        pair.client_conn_mut(original)
+            .close(now, 0u32.into(), Bytes::new());
+        pair.drive();
+
+        if !accept {
+            let mut reject = server_config();
+            reject.set_transport_config(Arc::new(
+                TransportConfig::default().without_datagram_receive_buffer_size(),
+            ));
+            pair.server
+                .endpoint
+                .set_server_config(Some(Arc::new(reject)));
+        }
+        let client = pair.begin_connect(config);
+        assert!(pair.client_conn_mut(client).has_0rtt());
+        pair.drive_client();
+        pair.drive_server();
+        let server = pair.server.assert_accept();
+        let queued = Bytes::from_static(b"queued before ServerHello");
+        pair.client_datagrams(client)
+            .send(queued.clone(), false)
+            .unwrap();
+        let held = handshake_deadline::initial_only(&mut pair);
+        assert!(pair.client_conn_mut(client).is_handshaking());
+        let between = Bytes::from_static(b"queued before EncryptedExtensions");
+        let send = pair.client_datagrams(client).send(between.clone(), false);
+        if accept {
+            send.unwrap();
+        } else {
+            assert_eq!(send, Err(SendDatagramError::UnsupportedByPeer));
+            assert!(pair.client_datagrams(client).max_size().is_none());
+            assert_eq!(pair.client_conn_mut(client).stats().frame_tx.datagram, 0);
+        }
+        pair.drive_client();
+        pair.client.inbound.extend(held);
+        pair.drive();
+        let conn = pair.client_conn_mut(client);
+        assert_eq!(conn.accepted_0rtt(), accept);
+        assert!(conn.handshake_confirmed());
+        assert_eq!(conn.stats().frame_tx.datagram, if accept { 2 } else { 0 });
+        assert_eq!(
+            pair.server_datagrams(server)
+                .recv()
+                .map(|datagram| datagram.payload),
+            accept.then_some(queued)
+        );
+        assert_eq!(
+            pair.server_datagrams(server)
+                .recv()
+                .map(|datagram| datagram.payload),
+            accept.then_some(between)
+        );
+    }
+}
+
 #[test]
 fn alpn_success() {
     let _guard = subscribe();
@@ -3163,12 +3364,12 @@ fn migration_mtu_probes_respect_anti_amplification_limit() {
     assert!(step_losing_server_datagrams(&mut pair, lose));
     assert_eq!(
         pair.server_conn_mut(server_ch).remote_address(),
-        pair.client.addr
+        pair.client.addr.into()
     );
     assert_eq!(pair.server_conn_mut(server_ch).path_mtu(), INITIAL_MTU);
 
     // Hold the path unvalidated until the server's path validation timer gives up on it.
-    while pair.server_conn_mut(server_ch).remote_address() == pair.client.addr {
+    while pair.server_conn_mut(server_ch).remote_address() == pair.client.addr.into() {
         let now = server_stats(&mut pair);
         let sent = now.udp_tx.bytes - before.udp_tx.bytes;
         let received = now.udp_rx.bytes - before.udp_rx.bytes;
@@ -3198,7 +3399,7 @@ fn migration_mtu_probes_respect_anti_amplification_limit() {
     pair.drive();
     assert_eq!(
         pair.server_conn_mut(server_ch).remote_address(),
-        pair.client.addr
+        pair.client.addr.into()
     );
     assert!(path_responses(&mut pair) > path_responses_before);
     assert!(server_stats(&mut pair).path.sent_plpmtud_probes > before.path.sent_plpmtud_probes);
@@ -3217,7 +3418,9 @@ fn step_losing_server_datagrams(pair: &mut Pair, lose: impl Fn(&[u8]) -> bool) -
 
     pair.server.drive(pair.time, pair.client.addr);
     for (transmit, datagram) in pair.server.outbound.drain(..) {
-        if transmit.destination != pair.client.addr || lose(&datagram) || datagram.len() > pair.mtu
+        if transmit.destination != pair.client.addr.into()
+            || lose(&datagram)
+            || datagram.len() > pair.mtu
         {
             continue;
         }
@@ -3267,7 +3470,7 @@ fn migration() {
     }
     assert_eq!(
         pair.server_conn_mut(server_ch).remote_address(),
-        pair.client.addr
+        pair.client.addr.into()
     );
 
     // Assert that the client's response to the PATH_CHALLENGE was an IMMEDIATE_ACK, instead of a
@@ -3979,7 +4182,10 @@ fn datagram_send_recv() {
             panic!("assertion failed: `{other:?}` does not match `Some(Event::DatagramReceived)`")
         }
     }
-    assert_eq!(pair.server_datagrams(server_ch).recv().unwrap(), DATA);
+    assert_eq!(
+        pair.server_datagrams(server_ch).recv().unwrap().payload,
+        DATA
+    );
     match pair.server_datagrams(server_ch).recv() {
         None => {}
         other => panic!("assertion failed: `{other:?}` does not match `None`"),
@@ -3989,12 +4195,11 @@ fn datagram_send_recv() {
 #[test]
 fn datagram_recv_buffer_overflow() {
     let _guard = subscribe();
-    const PAYLOAD_WINDOW: usize = 100;
-    const METADATA_WINDOW: usize = 2 * size_of::<Datagram>();
-    const WINDOW: usize = PAYLOAD_WINDOW + METADATA_WINDOW;
+    const WINDOW: usize = 256;
+    const PAYLOAD_LEN: usize = 64;
     let server = ServerConfig {
         transport: Arc::new(TransportConfig {
-            // Account for exactly two datagrams of metadata space
+            // Leave room for only two datagrams with their metadata.
             datagram_receive_buffer_size: Some(WINDOW),
             ..TransportConfig::default()
         }),
@@ -4014,9 +4219,9 @@ fn datagram_recv_buffer_overflow() {
         Some(WINDOW - Datagram::SIZE_BOUND)
     );
 
-    const DATA1: &[u8] = &[0xAB; (PAYLOAD_WINDOW / 3) + 1];
-    const DATA2: &[u8] = &[0xBC; (PAYLOAD_WINDOW / 3) + 1];
-    const DATA3: &[u8] = &[0xCD; (PAYLOAD_WINDOW / 3) + 1];
+    const DATA1: &[u8] = &[0xAB; PAYLOAD_LEN];
+    const DATA2: &[u8] = &[0xBC; PAYLOAD_LEN];
+    const DATA3: &[u8] = &[0xCD; PAYLOAD_LEN];
     pair.client_datagrams(client_ch)
         .send(DATA1.into(), true)
         .unwrap();
@@ -4033,8 +4238,14 @@ fn datagram_recv_buffer_overflow() {
             panic!("assertion failed: `{other:?}` does not match `Some(Event::DatagramReceived)`")
         }
     }
-    assert_eq!(pair.server_datagrams(server_ch).recv().unwrap(), DATA2);
-    assert_eq!(pair.server_datagrams(server_ch).recv().unwrap(), DATA3);
+    assert_eq!(
+        pair.server_datagrams(server_ch).recv().unwrap().payload,
+        DATA2
+    );
+    assert_eq!(
+        pair.server_datagrams(server_ch).recv().unwrap().payload,
+        DATA3
+    );
     match pair.server_datagrams(server_ch).recv() {
         None => {}
         other => panic!("assertion failed: `{other:?}` does not match `None`"),
@@ -4044,7 +4255,10 @@ fn datagram_recv_buffer_overflow() {
         .send(DATA1.into(), true)
         .unwrap();
     pair.drive();
-    assert_eq!(pair.server_datagrams(server_ch).recv().unwrap(), DATA1);
+    assert_eq!(
+        pair.server_datagrams(server_ch).recv().unwrap().payload,
+        DATA1
+    );
     match pair.server_datagrams(server_ch).recv() {
         None => {}
         other => panic!("assertion failed: `{other:?}` does not match `None`"),
@@ -4090,7 +4304,7 @@ fn datagram_send_buffer_overflow() {
     // The budget holds two entries including their metadata.
     for i in 8..10u8 {
         assert_eq!(
-            pair.server_datagrams(server_ch).recv().unwrap(),
+            pair.server_datagrams(server_ch).recv().unwrap().payload,
             vec![i; LEN]
         );
     }
@@ -4621,7 +4835,7 @@ fn migrate_detects_new_mtu_and_respects_original_peer_max_udp_payload_size() {
     // Sanity check: the server saw that the client address was updated
     assert_eq!(
         pair.server_conn_mut(server_ch).remote_address(),
-        pair.client.addr
+        pair.client.addr.into()
     );
 
     // MTU detection has successfully run after migrating
@@ -5412,7 +5626,10 @@ fn pure_sender_voluntarily_acks() {
             .send(Bytes::from_static(MSG), true)
             .unwrap();
         pair.drive();
-        assert_eq!(pair.server_datagrams(server_ch).recv().unwrap(), MSG);
+        assert_eq!(
+            pair.server_datagrams(server_ch).recv().unwrap().payload,
+            MSG
+        );
     }
 
     let receiver_acks_final = pair.server_conn_mut(server_ch).stats().frame_rx.acks;
@@ -5605,7 +5822,11 @@ fn tiny_ack_packet_leaves_large_datagrams_for_the_next_gso_batch() {
     pair.drive();
     for byte in [0xaa, 0xbb] {
         assert_eq!(
-            pair.server_datagrams(server).recv().unwrap().as_ref(),
+            pair.server_datagrams(server)
+                .recv()
+                .unwrap()
+                .payload
+                .as_ref(),
             vec![byte; size]
         );
     }
@@ -5637,6 +5858,7 @@ fn gso_truncation() {
             pair.server_datagrams(server_ch)
                 .recv()
                 .expect("datagram lost")
+                .payload
                 .len(),
             len
         );
@@ -5697,6 +5919,7 @@ fn pad_to_mtu() {
         pair.server_datagrams(server_ch)
             .recv()
             .expect("datagram lost")
+            .payload
             .len(),
         LEN_1
     );
@@ -5704,6 +5927,7 @@ fn pad_to_mtu() {
         pair.server_datagrams(server_ch)
             .recv()
             .expect("datagram lost")
+            .payload
             .len(),
         LEN_2
     );
@@ -5734,7 +5958,10 @@ fn large_datagram_with_acks() {
     let initial_datagrams = pair.client_conn_mut(client_ch).stats().udp_tx.datagrams;
     pair.drive();
     let final_datagrams = pair.client_conn_mut(client_ch).stats().udp_tx.datagrams;
-    assert_eq!(pair.server_datagrams(server_ch).recv().unwrap(), msg);
+    assert_eq!(
+        pair.server_datagrams(server_ch).recv().unwrap().payload,
+        msg
+    );
     assert_eq!(final_datagrams - initial_datagrams, 2);
 }
 
@@ -6618,7 +6845,7 @@ fn loss_timer_rearmed_after_failed_path_validation() {
     pair.drive_server();
     assert_eq!(
         pair.server_conn_mut(server_ch).remote_address(),
-        pair.client.addr
+        pair.client.addr.into()
     );
     // The new path is a black hole in both directions: the challenge and any retransmission are
     // lost, and nothing from the client reaches the server until validation gives up
@@ -6632,14 +6859,14 @@ fn loss_timer_rearmed_after_failed_path_validation() {
         if !pair.step() {
             break;
         }
-        if pair.server_conn_mut(server_ch).remote_address() != pair.client.addr {
+        if pair.server_conn_mut(server_ch).remote_address() != pair.client.addr.into() {
             break;
         }
     }
     assert!(challenge_lost, "the server never probed the new path");
     // Validation failed: the server is back on the previous path with an armed, fresh loss timer
     let previous_remote = pair.server_conn_mut(server_ch).remote_address();
-    assert_ne!(previous_remote, pair.client.addr);
+    assert_ne!(previous_remote, pair.client.addr.into());
     let now = pair.time;
     let timer = pair
         .server_conn_mut(server_ch)
@@ -6841,7 +7068,7 @@ fn server_pto_after_a_peer_migration_with_data_in_flight_on_the_old_path() {
     pair.drive_server();
     assert_eq!(
         pair.server_conn_mut(server_ch).remote_address(),
-        pair.client.addr
+        pair.client.addr.into()
     );
     // Let the server's loss timers fire on their own schedule: no misfire, and the lost data is
     // recovered on the new path.
@@ -6926,7 +7153,7 @@ fn lost_data_is_recovered_after_a_migration_that_discards_the_intermediate_path(
     pair.server.outbound.clear();
     assert_eq!(
         pair.server_conn_mut(server_ch).remote_address(),
-        pair.client.addr
+        pair.client.addr.into()
     );
     // Server data goes out on the unvalidated intermediate path and is lost.
     let s = pair.server_streams(server_ch).open(Dir::Uni).unwrap();
@@ -6956,7 +7183,7 @@ fn lost_data_is_recovered_after_a_migration_that_discards_the_intermediate_path(
     pair.drive_server();
     assert_eq!(
         pair.server_conn_mut(server_ch).remote_address(),
-        pair.client.addr
+        pair.client.addr.into()
     );
     // The intermediate path is gone; the packets it carried are still outstanding. The count
     // loss recovery decides on is recorded here and checked at the end, after the observable
@@ -7135,7 +7362,7 @@ fn an_identifier_the_peer_retires_between_probes_takes_its_probe_with_it() {
             pair.client_conn_mut(ch).preferred_address_state(),
             PreferredAddressState::Validated
         );
-        assert_eq!(pair.client_conn_mut(ch).remote_address(), preferred);
+        assert_eq!(pair.client_conn_mut(ch).remote_address(), preferred.into());
     }
 
     let (mut pair, preferred) = pair_preferring(true);
@@ -7189,7 +7416,7 @@ fn an_identifier_the_peer_retires_between_probes_takes_its_probe_with_it() {
     );
     assert_eq!(
         pair.client_conn_mut(ch).remote_address(),
-        pair.server.addr,
+        pair.server.addr.into(),
         "and moves the connection nowhere"
     );
 
@@ -7366,7 +7593,7 @@ fn a_client_with_zero_length_ids_does_not_move_to_a_preferred_address() {
     assert_eq!(addressed_to(&pair, alt.into()), 0);
     assert_ne!(
         pair.client_conn_mut(ch).remote_address(),
-        SocketAddr::from(alt)
+        SocketAddr::from(alt).into()
     );
     // The connection itself is unaffected.
     let s = pair.client_streams(ch).open(Dir::Uni).unwrap();
@@ -7511,7 +7738,7 @@ fn a_server_that_forbids_migration_discards_traffic_from_a_new_peer_address() {
     );
     assert_eq!(
         pair.server_conn_mut(server_ch).remote_address(),
-        home,
+        home.into(),
         "the connection stays on the path it had"
     );
     let to_moved: Vec<_> = pair
@@ -7519,7 +7746,7 @@ fn a_server_that_forbids_migration_discards_traffic_from_a_new_peer_address() {
         .outbound
         .iter()
         .map(|(transmit, _)| transmit.destination)
-        .filter(|destination| *destination == moved)
+        .filter(|destination| *destination == moved.into())
         .collect();
     assert!(
         to_moved.is_empty(),
@@ -7543,7 +7770,7 @@ fn a_server_that_forbids_migration_discards_traffic_from_a_new_peer_address() {
         pair.server
             .outbound
             .iter()
-            .any(|(transmit, _)| transmit.destination == home),
+            .any(|(transmit, _)| transmit.destination == home.into()),
         "the server answered on the path it kept"
     );
     assert!(!pair.server_conn_mut(server_ch).is_closed());
@@ -7734,10 +7961,10 @@ fn a_move_to_the_preferred_address_is_followed_though_active_migration_is_disabl
         pair.client_conn_mut(ch).preferred_address_state(),
         PreferredAddressState::Validated
     );
-    assert_eq!(pair.client_conn_mut(ch).remote_address(), preferred);
+    assert_eq!(pair.client_conn_mut(ch).remote_address(), preferred.into());
     assert_eq!(
         pair.server_conn_mut(server_ch).remote_address(),
-        client_addr,
+        client_addr.into(),
         "the peer's own address has not changed"
     );
     assert!(
@@ -7779,10 +8006,10 @@ fn a_move_to_the_preferred_address_is_followed_though_active_migration_is_disabl
     drive_settled(&mut pair);
     assert_eq!(
         pair.server_conn_mut(server_ch).remote_address(),
-        rebound,
+        rebound.into(),
         "the server followed the client's move away from the handshake address"
     );
-    assert_eq!(pair.client_conn_mut(ch).remote_address(), preferred);
+    assert_eq!(pair.client_conn_mut(ch).remote_address(), preferred.into());
 
     // Data flows in both directions on the path both sides hold.
     const UP: &[u8] = b"after the rebinding";
@@ -7932,7 +8159,7 @@ fn a_client_moves_to_the_servers_preferred_address_once_it_answers() {
         assert!(steps < 200, "the move did not happen");
     }
 
-    assert_eq!(pair.client_conn_mut(ch).remote_address(), preferred);
+    assert_eq!(pair.client_conn_mut(ch).remote_address(), preferred.into());
     assert_eq!(
         pair.client_conn_mut(ch).active_rem_cid_seq(),
         1,
@@ -7998,7 +8225,7 @@ fn a_client_moves_to_the_servers_preferred_address_once_it_answers() {
         );
         let _transmit = chunks.finalize();
     }
-    assert_eq!(pair.client_conn_mut(ch).remote_address(), preferred);
+    assert_eq!(pair.client_conn_mut(ch).remote_address(), preferred.into());
     assert!(!pair.client_conn_mut(ch).is_closed());
     assert!(!pair.server_conn_mut(server_ch).is_closed());
 
@@ -8120,7 +8347,7 @@ fn a_response_from_an_unrelated_address_validates_nothing() {
         PreferredAddressState::Probing,
         "a packet from an address this connection does not use is not accepted"
     );
-    assert_ne!(pair.client_conn_mut(ch).remote_address(), preferred);
+    assert_ne!(pair.client_conn_mut(ch).remote_address(), preferred.into());
     assert!(!pair.client_conn_mut(ch).is_closed());
 }
 
@@ -8148,7 +8375,7 @@ fn a_preferred_address_that_is_the_one_in_use_is_not_probed() {
     drive_settled(&mut pair);
     assert_eq!(
         pair.client_conn_mut(ch).remote_address(),
-        SocketAddr::from(own)
+        SocketAddr::from(own).into()
     );
     assert_eq!(
         pair.client_conn_mut(ch).preferred_address_state(),
@@ -8184,7 +8411,7 @@ fn a_response_on_another_path_validates_the_preferred_address() {
     let answers: Vec<_> = pair.server.outbound.drain(..).collect();
     assert!(!answers.is_empty(), "the server answered the probe");
     for (transmit, buffer) in answers {
-        assert_eq!(transmit.destination, pair.client.addr);
+        assert_eq!(transmit.destination, pair.client.addr.into());
         pair.client.inbound.push_back(Inbound {
             at: pair.time,
             ecn: transmit.ecn,
@@ -8200,7 +8427,7 @@ fn a_response_on_another_path_validates_the_preferred_address() {
         PreferredAddressState::Validated,
         "the challenge data identifies the path, not the address the answer came from"
     );
-    assert_eq!(pair.client_conn_mut(ch).remote_address(), preferred);
+    assert_eq!(pair.client_conn_mut(ch).remote_address(), preferred.into());
     assert!(!pair.client_conn_mut(ch).is_closed());
     assert!(!pair.server_conn_mut(server_ch).is_closed());
     // As above: this server cannot serve the address it advertised, so the move is the end of
@@ -8255,7 +8482,7 @@ fn a_stale_probe_answer_validates_nothing() {
         PreferredAddressState::Probing,
         "a stale answer neither validates nor ends the attempt"
     );
-    assert_ne!(pair.client_conn_mut(ch).remote_address(), preferred);
+    assert_ne!(pair.client_conn_mut(ch).remote_address(), preferred.into());
 
     // The fresh attempt is answered and completes.
     drive_settled(&mut pair);
@@ -8263,7 +8490,7 @@ fn a_stale_probe_answer_validates_nothing() {
         pair.client_conn_mut(ch).preferred_address_state(),
         PreferredAddressState::Validated
     );
-    assert_eq!(pair.client_conn_mut(ch).remote_address(), preferred);
+    assert_eq!(pair.client_conn_mut(ch).remote_address(), preferred.into());
     assert!(!pair.server_conn_mut(server_ch).is_closed());
 }
 
@@ -8299,7 +8526,7 @@ fn a_retired_preferred_identifier_is_replaced_by_another() {
         pair.client_conn_mut(ch).preferred_address_state(),
         PreferredAddressState::Validated
     );
-    assert_eq!(pair.client_conn_mut(ch).remote_address(), preferred);
+    assert_eq!(pair.client_conn_mut(ch).remote_address(), preferred.into());
     assert_ne!(
         pair.client_conn_mut(ch).active_rem_cid(),
         bound,
@@ -8333,7 +8560,7 @@ fn a_declined_preferred_address_is_never_probed() {
     );
     assert_eq!(addressed_to(&pair, preferred), 0);
     assert!(pair.client_conn_mut(ch).reserved_rem_cid().is_none());
-    assert_ne!(pair.client_conn_mut(ch).remote_address(), preferred);
+    assert_ne!(pair.client_conn_mut(ch).remote_address(), preferred.into());
     assert!(!pair.server_conn_mut(server_ch).is_closed());
 }
 
@@ -8433,7 +8660,10 @@ fn a_rebinding_keeps_the_history_of_the_identifier_it_keeps() {
     pair.client_conn_mut(client_ch).ping();
     pair.drive_client();
     pair.server.drive(pair.time, rebound);
-    assert_eq!(pair.server_conn_mut(server_ch).remote_address(), rebound);
+    assert_eq!(
+        pair.server_conn_mut(server_ch).remote_address(),
+        rebound.into()
+    );
     assert_eq!(
         pair.server_conn_mut(server_ch).active_rem_cid(),
         cid,
@@ -8538,7 +8768,10 @@ fn a_fallback_survives_repeated_unvalidated_moves_and_keeps_its_route() {
         pair.client_conn_mut(client_ch).ping();
         pair.drive_client();
         pair.server.drive(pair.time, moved);
-        assert_eq!(pair.server_conn_mut(server_ch).remote_address(), moved);
+        assert_eq!(
+            pair.server_conn_mut(server_ch).remote_address(),
+            moved.into()
+        );
         assert_eq!(
             pair.server_conn_mut(server_ch).active_rem_cid(),
             cid,
@@ -8872,7 +9105,7 @@ fn an_endpoint_with_no_room_refuses_the_route_and_indexes_nothing() {
         let answer = pair.client.endpoint.handle_event(
             client_ch,
             EndpointEvent(EndpointEventInner::ResetTokenUsed(
-                crate::proto::Peer::Network(remote),
+                crate::proto::Peer::from(remote),
                 step as u64,
                 token,
                 step as u64,
@@ -9315,7 +9548,7 @@ fn a_reset_for_the_previous_paths_connection_id_counts_until_that_id_is_retired(
         pair.server.drive(pair.time, pair.client.addr);
         assert_eq!(
             pair.server_conn_mut(server_ch).remote_address(),
-            pair.client.addr
+            pair.client.addr.into()
         );
         assert_eq!(
             pair.server_conn_mut(server_ch).held_rem_cid(),
@@ -9399,7 +9632,10 @@ fn a_reset_after_a_nat_rebinding_comes_from_the_new_address() {
     pair.client_conn_mut(client_ch).ping();
     pair.drive_client();
     pair.server.drive(pair.time, rebound);
-    assert_eq!(pair.server_conn_mut(server_ch).remote_address(), rebound);
+    assert_eq!(
+        pair.server_conn_mut(server_ch).remote_address(),
+        rebound.into()
+    );
     assert_eq!(
         pair.server_conn_mut(server_ch).active_rem_cid(),
         cid,
@@ -9443,7 +9679,10 @@ fn a_deferred_peer_move_is_dropped_when_the_peer_is_back_on_the_current_path() {
     pair.drive_client();
     pair.server.drive(pair.time, elsewhere);
     assert!(pair.server_conn_mut(server_ch).deferred_move_pending());
-    assert_eq!(pair.server_conn_mut(server_ch).remote_address(), current);
+    assert_eq!(
+        pair.server_conn_mut(server_ch).remote_address(),
+        current.into()
+    );
     pair.server.outbound.clear();
 
     // Back on the current path with newer non-probing traffic.
@@ -9460,7 +9699,10 @@ fn a_deferred_peer_move_is_dropped_when_the_peer_is_back_on_the_current_path() {
     // The delayed connection IDs arrive; the obsolete move is not revived, traffic recovers.
     pair.client.release_held_identifiers();
     settle_checking_server_destinations(&mut pair, &[current]);
-    assert_eq!(pair.server_conn_mut(server_ch).remote_address(), current);
+    assert_eq!(
+        pair.server_conn_mut(server_ch).remote_address(),
+        current.into()
+    );
     assert!(!pair.server_conn_mut(server_ch).deferred_move_pending());
     assert!(!pair.server_conn_mut(server_ch).is_closed());
     let s = pair.server_streams(server_ch).open(Dir::Uni).unwrap();
@@ -9530,7 +9772,10 @@ fn the_challenge_for_a_replaced_path_carries_that_paths_local_address_and_identi
     pair.drive_client();
     pair.server.outbound.clear();
     pair.server.drive(pair.time, moved);
-    assert_eq!(pair.server_conn_mut(server_ch).remote_address(), moved);
+    assert_eq!(
+        pair.server_conn_mut(server_ch).remote_address(),
+        moved.into()
+    );
     assert_eq!(pair.server_conn_mut(server_ch).held_rem_cid(), Some(kept));
 
     let emitted = server_emitted(&pair, len);
@@ -9629,7 +9874,7 @@ fn an_off_path_challenge_is_answered_with_an_identifier_bound_to_that_path() {
     // returning to the unused ones for another path to take.
     pair.client_conn_mut(ch).ping();
     drive_settled(&mut pair);
-    assert_eq!(pair.client_conn_mut(ch).remote_address(), preferred);
+    assert_eq!(pair.client_conn_mut(ch).remote_address(), preferred.into());
     assert!(
         !pair
             .server_conn_mut(server_ch)
@@ -9811,7 +10056,10 @@ fn an_off_path_challenge_with_no_identifier_to_bind_is_counted_and_dropped() {
         addressed_to(&pair, preferred) > probes_before,
         "the client did keep probing, so the state above is a real failure to answer"
     );
-    assert_eq!(pair.client_conn_mut(ch).remote_address(), server_addr);
+    assert_eq!(
+        pair.client_conn_mut(ch).remote_address(),
+        server_addr.into()
+    );
     assert!(!pair.client_conn_mut(ch).is_closed());
     assert!(!pair.server_conn_mut(server_ch).is_closed());
 }
@@ -9853,7 +10101,10 @@ fn descending_connection_ids_preserve_spares_for_the_first_preferred_probe() {
     probe_once(&mut pair, server);
     pair.drive_server();
     pair.drive_client();
-    assert_eq!(pair.client_conn_mut(client).remote_address(), preferred);
+    assert_eq!(
+        pair.client_conn_mut(client).remote_address(),
+        preferred.into()
+    );
     assert_eq!(
         pair.client_conn_mut(client)
             .stats()
@@ -9904,7 +10155,10 @@ fn no_identifier_is_sent_to_two_addresses_across_a_rebinding_and_a_move() {
     pair.drive_client();
     pair.server.drive_incoming(pair.time, moved);
     pair.server.drive_outgoing(pair.time);
-    assert_eq!(pair.server_conn_mut(server_ch).remote_address(), moved);
+    assert_eq!(
+        pair.server_conn_mut(server_ch).remote_address(),
+        moved.into()
+    );
 
     // The newest path's identifier went nowhere else, and no identifier reached both an old
     // address and the new one. The rebinding pair may share one: that is the §9.5 exception.
@@ -9951,7 +10205,10 @@ fn leaving_the_identifier_a_rebinding_kept_orphans_the_previous_path() {
     pair.client_conn_mut(client_ch).ping();
     pair.drive_client();
     pair.server.drive(pair.time, rebound);
-    assert_eq!(pair.server_conn_mut(server_ch).remote_address(), rebound);
+    assert_eq!(
+        pair.server_conn_mut(server_ch).remote_address(),
+        rebound.into()
+    );
     let kept = pair.server_conn_mut(server_ch).active_rem_cid_seq();
     // What the server sent on both paths is lost, so each challenge is still owed.
     pair.server.outbound.clear();
@@ -9999,13 +10256,13 @@ fn the_validated_address_follows_a_move_only_after_the_peer_answered_there() {
     pair.server.drive(pair.time, moved);
 
     let server = pair.server_conn_mut(server_ch);
-    assert_eq!(server.remote_address(), moved);
-    assert_eq!(server.validated_remote_address(), original);
+    assert_eq!(server.remote_address(), moved.into());
+    assert_eq!(server.validated_remote_address(), original.into());
 
     pair.drive();
     let server = pair.server_conn_mut(server_ch);
-    assert_eq!(server.remote_address(), moved);
-    assert_eq!(server.validated_remote_address(), moved);
+    assert_eq!(server.remote_address(), moved.into());
+    assert_eq!(server.validated_remote_address(), moved.into());
 }
 
 #[test]
@@ -10031,17 +10288,17 @@ fn a_second_move_before_validation_keeps_the_original_path() {
     let unvalidated = pair.client.addr;
     assert_eq!(
         pair.server_conn_mut(server_ch).remote_address(),
-        unvalidated
+        unvalidated.into()
     );
     assert_eq!(
         pair.server_conn_mut(server_ch).validated_remote_address(),
-        original
+        original.into()
     );
     pair.client.addr = original;
 
     // Validation fails on the path the server is on; it goes back to where it started.
     let mut steps = 0;
-    while pair.server_conn_mut(server_ch).remote_address() == unvalidated {
+    while pair.server_conn_mut(server_ch).remote_address() == unvalidated.into() {
         pair.server.outbound.clear();
         let next = pair
             .server
@@ -10054,7 +10311,7 @@ fn a_second_move_before_validation_keeps_the_original_path() {
     }
     assert_eq!(
         pair.server_conn_mut(server_ch).remote_address(),
-        original,
+        original.into(),
         "the fallback is the path the connection was using, not the one it passed through"
     );
     assert!(!pair.server_conn_mut(server_ch).is_closed());
@@ -10097,14 +10354,20 @@ fn a_deferred_peer_move_follows_the_latest_candidate() {
         );
         pair.server.drive(pair.time, latest);
         assert!(pair.server_conn_mut(server_ch).deferred_move_pending());
-        assert_eq!(pair.server_conn_mut(server_ch).remote_address(), current);
+        assert_eq!(
+            pair.server_conn_mut(server_ch).remote_address(),
+            current.into()
+        );
         assert!(!pair.server_conn_mut(server_ch).can_migrate_locally());
         pair.server.outbound.clear();
     }
 
     pair.client.release_held_identifiers();
     settle_checking_server_destinations(&mut pair, &[current, latest]);
-    assert_eq!(pair.server_conn_mut(server_ch).remote_address(), latest);
+    assert_eq!(
+        pair.server_conn_mut(server_ch).remote_address(),
+        latest.into()
+    );
     assert!(!pair.server_conn_mut(server_ch).deferred_move_pending());
     assert!(!pair.server_conn_mut(server_ch).is_closed());
     assert!(!pair.client_conn_mut(client_ch).is_closed());
@@ -10132,7 +10395,10 @@ fn a_failed_peer_migration_returns_to_the_previous_path_with_its_connection_id()
     pair.drive_client();
     pair.server.drive(pair.time, spoofed);
     pair.client.addr = real;
-    assert_eq!(pair.server_conn_mut(server_ch).remote_address(), spoofed);
+    assert_eq!(
+        pair.server_conn_mut(server_ch).remote_address(),
+        spoofed.into()
+    );
     let used_towards_spoofed = pair.server_conn_mut(server_ch).active_rem_cid();
     assert_ne!(used_towards_spoofed, real_cid);
     assert_eq!(
@@ -10142,7 +10408,7 @@ fn a_failed_peer_migration_returns_to_the_previous_path_with_its_connection_id()
 
     // Nobody answers at the spoofed address: the server's validation fails and it returns.
     let mut steps = 0;
-    while pair.server_conn_mut(server_ch).remote_address() == spoofed {
+    while pair.server_conn_mut(server_ch).remote_address() == spoofed.into() {
         pair.server.outbound.clear();
         let next = pair
             .server
@@ -10202,12 +10468,15 @@ fn a_failed_nat_rebinding_returns_to_the_previous_path_keeping_the_connection_id
     pair.drive_client();
     pair.server.drive(pair.time, rebound);
     pair.client.addr = real;
-    assert_eq!(pair.server_conn_mut(server_ch).remote_address(), rebound);
+    assert_eq!(
+        pair.server_conn_mut(server_ch).remote_address(),
+        rebound.into()
+    );
     assert_eq!(pair.server_conn_mut(server_ch).active_rem_cid(), cid);
     assert_eq!(pair.server_conn_mut(server_ch).held_rem_cid(), None);
 
     let mut steps = 0;
-    while pair.server_conn_mut(server_ch).remote_address() == rebound {
+    while pair.server_conn_mut(server_ch).remote_address() == rebound.into() {
         pair.server.outbound.clear();
         let next = pair
             .server
@@ -10255,7 +10524,7 @@ fn exhaust_server_cids(pair: &mut Pair, client_ch: ConnectionHandle, server_ch: 
         drive_settled(pair);
         assert_eq!(
             pair.server_conn_mut(server_ch).remote_address(),
-            pair.client.addr
+            pair.client.addr.into()
         );
         assert_eq!(
             pair.server_conn_mut(server_ch).held_rem_cid(),
@@ -10325,7 +10594,8 @@ fn a_peer_move_needs_an_unused_cid_unless_it_is_a_nat_rebinding() {
     );
     for sent in emitted {
         assert_eq!(
-            sent.to, last_followed,
+            Peer::from(sent.to),
+            last_followed,
             "the server sent to {} while it may only use {last_followed}",
             sent.to
         );
@@ -10342,7 +10612,7 @@ fn a_peer_move_needs_an_unused_cid_unless_it_is_a_nat_rebinding() {
     pair.drive();
     assert_eq!(
         pair.server_conn_mut(server_ch).remote_address(),
-        pair.client.addr
+        pair.client.addr.into()
     );
     assert!(!pair.client_conn_mut(client_ch).is_closed());
     assert!(!pair.server_conn_mut(server_ch).is_closed());
@@ -10364,7 +10634,7 @@ fn a_peer_move_needs_an_unused_cid_unless_it_is_a_nat_rebinding() {
     pair.drive_server();
     assert_eq!(
         pair.server_conn_mut(server_ch).remote_address(),
-        pair.client.addr,
+        pair.client.addr.into(),
         "a NAT rebinding is followed without a fresh connection ID"
     );
     assert_eq!(

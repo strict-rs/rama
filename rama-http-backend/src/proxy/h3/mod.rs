@@ -36,9 +36,13 @@ use rama_http_core::{
     },
     service::RamaHttpService,
 };
-use rama_http_types::proto::h3::{Code, SettingId, Settings, observation::ObservationLimits};
-use rama_net::proxy::IoForwardService;
+use rama_http_types::proto::{
+    HeaderValueWhitespacePolicy,
+    h3::{Code, SettingId, Settings, observation::ObservationLimits},
+};
+use rama_net::{address::HostWithPort, client::ConnectorTarget, proxy::IoForwardService};
 use rama_quic_proto::{Side, VarInt};
+use rama_tls::client::TlsServerAuthentication;
 use rama_utils::{guard::DropGuard, time::deadline_after};
 use tokio::time::Instant;
 
@@ -89,6 +93,12 @@ const RELAY_MAX_FIELD_LINES: usize = 2048;
 /// leave the other hop on its own. An explicit [`Config::settings_profile`] on a hop is used
 /// as configured instead.
 ///
+/// Field values with outer SP or HTAB are relayed as received in both directions
+/// ([`HeaderValueWhitespacePolicy::PRESERVE`]), as origins send them and browsers accept them;
+/// see [`Self::with_header_value_whitespace`] for the strict opt-out. A [`HeaderValueWhitespacePolicy`]
+/// on the egress connection takes precedence for that hop, and a configuration set with
+/// [`Self::with_ingress_config`] or [`Self::with_egress_config`] keeps its own.
+///
 /// Early requests and server push are disabled on both hops. A relay that
 /// fails, or whose serve future is dropped (even before it is first polled), closes both
 /// connections with `H3_INTERNAL_ERROR`.
@@ -120,9 +130,6 @@ impl<P: Clone> AuthorityBinding<P> {
         &self,
         extensions: &rama_core::extensions::Extensions,
     ) -> Result<BoundAuthority<P>, BoxError> {
-        use rama_net::{address::HostWithPort, client::ConnectorTarget};
-        use rama_tls::client::TlsServerAuthentication;
-
         match self {
             Self::Explicit(authority) => Ok(authority.clone()),
             Self::Egress {
@@ -139,7 +146,7 @@ impl<P: Clone> AuthorityBinding<P> {
                     })?;
                 let port = extensions
                     .self_get_ref::<ConnectorTarget>()
-                    .map(|target| target.0.port)
+                    .map(|target| target.port())
                     .filter(|&port| port != 0)
                     .ok_or_else(|| {
                         BoxError::from_static_str("HTTP/3 relay egress has no logical target port")
@@ -167,10 +174,14 @@ impl Http3MitmRelay {
         let scope = scope.into();
         let mut ingress = Config {
             extended_connect: true,
+            header_value_whitespace: HeaderValueWhitespacePolicy::PRESERVE,
             ..Default::default()
         };
         ingress.decoder.max_field_lines = RELAY_MAX_FIELD_LINES;
-        let mut egress = Config::default();
+        let mut egress = Config {
+            header_value_whitespace: HeaderValueWhitespacePolicy::PRESERVE,
+            ..Default::default()
+        };
         egress.decoder.max_field_lines = RELAY_MAX_FIELD_LINES;
         Self {
             middleware: ArcLayer::new(),
@@ -338,6 +349,18 @@ impl<M, P, D> Http3MitmRelay<M, P, D> {
         /// HTTP/3 settings of the egress (client) side.
         pub fn egress_config(mut self, config: Config) -> Self {
             self.egress = config;
+            self
+        }
+    }
+
+    rama_utils::macros::generate_set_and_with! {
+        /// How both hops handle outer SP and HTAB of field values. Defaults to
+        /// [`HeaderValueWhitespacePolicy::PRESERVE`], so values are relayed as received;
+        /// [`HeaderValueWhitespacePolicy::STRICT`] rejects and trims them as RFC 9114 §4.2
+        /// requires. A [`HeaderValueWhitespacePolicy`] on the egress connection takes precedence there.
+        pub fn header_value_whitespace(mut self, policy: HeaderValueWhitespacePolicy) -> Self {
+            self.ingress.header_value_whitespace = policy;
+            self.egress.header_value_whitespace = policy;
             self
         }
     }

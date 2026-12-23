@@ -9,7 +9,7 @@ use rama_core::error::BoxError;
 use rama_core::futures::{Stream, stream};
 use rama_dns::client::resolver::DnsAddressResolver;
 use rama_js::{JsValue, JsWorker};
-use rama_net::address::Domain;
+use rama_net::address::{Domain, Ipv6AddrWithOptZone};
 use rama_pac::{PacEnv, PacLocalAddresses};
 
 /// Resolver with a fixed answer, so tests never touch the network.
@@ -38,7 +38,7 @@ impl DnsAddressResolver for RecordingResolver {
     fn lookup_ipv6(
         &self,
         _domain: Domain,
-    ) -> impl Stream<Item = Result<Ipv6Addr, Self::Error>> + Send + '_ {
+    ) -> impl Stream<Item = Result<Ipv6AddrWithOptZone, Self::Error>> + Send + '_ {
         stream::iter([])
     }
 }
@@ -56,8 +56,8 @@ impl DnsAddressResolver for StaticResolver {
     fn lookup_ipv6(
         &self,
         _domain: Domain,
-    ) -> impl Stream<Item = Result<Ipv6Addr, Self::Error>> + Send + '_ {
-        stream::iter(self.ipv6.map(Ok))
+    ) -> impl Stream<Item = Result<Ipv6AddrWithOptZone, Self::Error>> + Send + '_ {
+        stream::iter(self.ipv6.map(|ip| Ok(ip.into())))
     }
 }
 
@@ -978,4 +978,62 @@ async fn the_ipv6_extensions_can_be_left_undefined() {
         eval(&worker, r#"dnsResolve("example.com")"#).await.as_str(),
         Some("10.1.2.3"),
     );
+}
+
+#[tokio::test]
+async fn resolver_string_helpers_agree_with_the_registered_host_functions() {
+    let (mut js, budget) = PacEnv::default()
+        .register(crate::runtime_builder())
+        .unwrap()
+        .build()
+        .unwrap();
+    budget.arm();
+    js.exec(
+        "const reference = [isPlainHostName, dnsDomainLevels, dnsDomainIs, localHostOrDomainIs];",
+    )
+    .unwrap();
+    js.exec(include_str!("../../src/env/predicates.js"))
+        .unwrap();
+    js.exec(
+        r#"
+        const inputs = [
+            "", ".", "...", ".net", "example.net", "EXAMPLE.NET.", "www.example.net...",
+            "::1", "127.0.0.1", "printer", "a..b", "é", "É", "\uFEFF",
+            "\uD800", "\uDC00", "\uFFFD", "x\uD800", "x\uFFFD", "😀",
+            "x😀", "😀.net", "\0", "a\0", "x".repeat(255), "X".repeat(256),
+            "a.net", "A.net", "Z.net", "z.net", "A.NET.", ".A.NET...",
+            "[", "{", "\x7f", "\x80", "\uDC00.net", "😀.net.", "\ufffd.net",
+            "x".repeat(254) + ".", "x".repeat(255) + ".",
+            null, undefined, true, 0, {}, []
+        ];
+        // A prototype property must never supply an entry in the private case table.
+        Object.prototype["["] = "{";
+        String.prototype.indexOf = String.prototype.charCodeAt = () => { throw "tampered"; };
+        function compare(i) {
+            const a = inputs[i];
+            const fast = [isPlainHostName, dnsDomainLevels, dnsDomainIs, localHostOrDomainIs];
+            function answer(fn, b) {
+                try { return fn(a, b); } catch (e) { return e.name + e.message; }
+            }
+            for (let k = 0; k < fast.length; ++k) {
+                for (let j = 0; j < (k < 2 ? 1 : inputs.length); ++j) {
+                    if (answer(reference[k], inputs[j]) !== answer(fast[k], inputs[j])) {
+                        return [i, j, k];
+                    }
+                }
+            }
+            return true;
+        }
+    "#,
+    )
+    .unwrap();
+    let cases = js.eval("inputs.length").unwrap().as_f64().unwrap() as u32;
+    for i in 0..cases {
+        budget.arm();
+        assert_eq!(
+            js.call("compare", [f64::from(i)]).unwrap(),
+            JsValue::Bool(true),
+            "input {i}"
+        );
+    }
 }

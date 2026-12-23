@@ -36,7 +36,7 @@ use clap::{Parser, Subcommand};
 use rama::{
     Layer, Service,
     crypto::pki_types::{CertificateDer, PrivateKeyDer, pem::PemObject as _},
-    error::{BoxError, BoxErrorExt as _, is_timeout_error},
+    error::{BoxError, BoxErrorExt as _, CauseExt as _, is_timeout_error},
     extensions::{Extensions, ExtensionsRef as _},
     graceful::{Scope, WeakScope},
     http::{
@@ -375,13 +375,13 @@ async fn bind_tcp_and_quic(
     let mut attempt = 0;
     loop {
         attempt += 1;
-        let candidate = if address.port == 0 {
-            SocketAddress::new(address.ip_addr, rng.next_range(49152..65536) as u16)
+        let candidate = if address.port() == 0 {
+            address.with_port(rng.next_range(49152..65536) as u16)
         } else {
             address
         };
         let retryable = |error: &std::io::Error| {
-            address.port == 0
+            address.port() == 0
                 && attempt < 64
                 && matches!(
                     error.kind(),
@@ -390,11 +390,7 @@ async fn bind_tcp_and_quic(
         };
         let tcp = match TcpListener::bind_address(candidate, scope.clone()).await {
             Ok(tcp) => tcp,
-            Err(error)
-                if error
-                    .downcast_ref::<std::io::Error>()
-                    .is_some_and(retryable) =>
-            {
+            Err(error) if error.find_cause::<std::io::Error>().is_some_and(retryable) => {
                 continue;
             }
             Err(error) => return Err(error),
@@ -510,7 +506,7 @@ async fn main() -> Result<(), BoxError> {
             let forwarder = Arc::new(
                 SetResponseHeaderLayer::overriding_typed(AltSvc::new(AlternativeService::new(
                     ApplicationProtocol::HTTP_3,
-                    listen.port,
+                    listen.port(),
                 )?))
                 .into_layer(forwarder),
             );

@@ -9,6 +9,7 @@ keywords = ["io", "async", "proxy", "haproxy", "rama"]
 categories = ["asynchronous", "network-programming", "web-programming"]
 authors = { workspace = true }
 rust-version = { workspace = true }
+exclude = ["/specifications/**"]
 
 [package.metadata.cargo-public-api-crates]
 allowed = []
@@ -26,10 +27,12 @@ targets = [
 
 [features]
 default = []
+udp = ["dep:rama-udp"]
 
 [dependencies]
 rama-core = { workspace = true, features = ["std"] }
 rama-net = { workspace = true, features = ["std"] }
+rama-udp = { workspace = true, optional = true }
 rama-utils = { workspace = true, features = ["std"] }
 tokio = { workspace = true, features = ["macros", "io-std"] }
 

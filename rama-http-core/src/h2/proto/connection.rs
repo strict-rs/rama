@@ -14,13 +14,13 @@ use rama_core::extensions::{Extensions, ExtensionsRef};
 use rama_core::futures::Stream;
 use rama_core::telemetry::tracing;
 use rama_http::proto::h2::frame::EarlyFrameStreamContext;
-use rama_http_types::proto::h2::PseudoHeaderOrder;
 use rama_http_types::proto::h2::alt_svc::{
     ALT_SVC_MAX_PAYLOAD, ALT_SVC_QUEUE_CAPACITY, AltSvcEvent, AltSvcObserverExtension,
     AltSvcOrigin, AltSvcReceivedAt, AltSvcSendError, AltSvcSender,
 };
 use rama_http_types::proto::h2::frame::DEFAULT_INITIAL_WINDOW_SIZE;
 use rama_http_types::proto::h2::frame::{Reason, StreamId};
+use rama_http_types::proto::{SentHeaderValueWhitespace, h2::PseudoHeaderOrder};
 use std::io;
 use std::marker::PhantomData;
 use std::pin::Pin;
@@ -104,6 +104,7 @@ pub(crate) struct Config {
     pub next_stream_id: StreamId,
     pub initial_max_send_streams: usize,
     pub refuse_push_promises: bool,
+    pub sent_header_value_whitespace: SentHeaderValueWhitespace,
     pub max_send_buffer_size: u32,
     pub reset_stream_duration: Duration,
     pub reset_stream_max: Option<usize>,
@@ -191,6 +192,7 @@ where
                     .map(|v| v != 0)
                     .unwrap_or(true),
                 refuse_push_promises: config.refuse_push_promises,
+                sent_header_value_whitespace: config.sent_header_value_whitespace,
                 extended_connect_protocol_enabled: config
                     .settings
                     .config
@@ -393,6 +395,11 @@ where
 
     pub(crate) fn go_away_from_user(&mut self, e: Reason) {
         self.inner.as_dyn().go_away_from_user(e)
+    }
+
+    /// Whether a GOAWAY closes the connection once written, not once idle.
+    pub(crate) fn closes_now(&self) -> bool {
+        self.inner.go_away.closes_now()
     }
 
     fn take_error(&mut self, ours: Reason, initiator: Initiator) -> Result<(), Error> {
@@ -750,7 +757,7 @@ where
         match frame {
             Some(Frame::Headers(frame)) => {
                 tracing::trace!("recv HEADERS: {frame:?}");
-                match self.streams.recv_headers(frame)? {
+                match self.streams.recv_headers(*frame)? {
                     streams::RecvOutcome::Processed => (),
                     streams::RecvOutcome::Refused(id) => return Ok(ReceivedFrame::Refused(id)),
                 }
@@ -765,7 +772,7 @@ where
             }
             Some(Frame::PushPromise(frame)) => {
                 tracing::trace!("recv PUSH_PROMISE: {frame:?}");
-                match self.streams.recv_push_promise(frame)? {
+                match self.streams.recv_push_promise(*frame)? {
                     streams::RecvOutcome::Processed => (),
                     streams::RecvOutcome::Refused(id) => return Ok(ReceivedFrame::Refused(id)),
                 }

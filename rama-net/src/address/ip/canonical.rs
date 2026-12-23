@@ -35,8 +35,12 @@ impl IntoCanonicalIpAddr for IpAddr {
 
 impl IntoCanonicalIpAddr for SocketAddress {
     #[inline(always)]
-    fn into_canonical_ip_addr(mut self) -> Self {
-        self.ip_addr = self.ip_addr.into_canonical_ip_addr();
+    fn into_canonical_ip_addr(self) -> Self {
+        if let Self::V6(addr) = self
+            && let Some(ip) = addr.ip.to_ipv4_mapped()
+        {
+            return Self::from((ip, addr.port));
+        }
         self
     }
 }
@@ -92,7 +96,7 @@ impl IntoCanonicalIpAddr for ProxyAddress {
     fn into_canonical_ip_addr(self) -> Self {
         Self {
             protocol: self.protocol,
-            address: self.address.into_canonical_ip_addr(),
+            address: self.address.canonicalize(),
             credential: self.credential,
         }
     }

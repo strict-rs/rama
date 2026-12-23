@@ -1,0 +1,30 @@
+name: RamaFP
+packages:
+  Alamofire:
+    url: https://github.com/Alamofire/Alamofire.git
+    exactVersion: ${ALAMOFIRE_VERSION}
+targets:
+  RamaFP:
+    platform: iOS
+    deploymentTarget: "16.0"
+    type: application
+    sources:
+      - Sources
+      - path: ../assets/scenarios.json
+        buildPhase: resources
+    dependencies:
+      - package: Alamofire
+    settings:
+      PRODUCT_NAME: ${PROBE_NAME}
+      PRODUCT_BUNDLE_IDENTIFIER: ${PROBE_PACKAGE}
+      MARKETING_VERSION: "${PROBE_VERSION}"
+      CURRENT_PROJECT_VERSION: "${PROBE_BUILD}"
+    info:
+      path: Generated/Info.plist
+      properties:
+        CFBundleName: "$(PRODUCT_NAME)"
+        CFBundleShortVersionString: "$(MARKETING_VERSION)"
+        CFBundleVersion: "$(CURRENT_PROJECT_VERSION)"
+        UILaunchScreen: {}
+        NSAppTransportSecurity:
+          NSAllowsArbitraryLoads: true

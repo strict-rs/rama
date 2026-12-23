@@ -16,7 +16,7 @@ use rama::{
         Request, Response, Version, client::EasyHttpWebClient, conn::TargetHttpVersion,
         layer::alt_svc::AltSvcCache,
     },
-    net::address::SocketAddress,
+    net::address::{HostWithPort, SocketAddress},
     quic::{
         Endpoint,
         client::SharedQuicEndpoint,
@@ -225,6 +225,10 @@ async fn conditional_ech_reliance_uses_each_selected_backend_capability() {
             .with_quic_tls_provider(Arc::new(BoringTlsProvider::new()))
             .with_default_http_connector()
             .without_connection_pool()
+            // Test backend selection independently of the speculative dial deadline.
+            .configure_http_service(|selector| {
+                selector.set_attempt_timeout(TEST_TIMEOUT);
+            })
             .build_client();
         let request = origin.request();
         if let Some(intent) = intent {
@@ -235,7 +239,7 @@ async fn conditional_ech_reliance_uses_each_selected_backend_capability() {
             (ApplicationProtocol::HTTP_2, origin.address),
         ]
         .map(|(protocol, address)| {
-            let target = address.to_string().parse().unwrap();
+            let target = HostWithPort::from(address);
             let candidate = HttpServiceCandidate::new(protocol, target);
             let facts = Extensions::new();
             facts.insert(TargetEchServiceBinding {

@@ -31,7 +31,11 @@ http-typed-headers SECONDS="0": (_run "http_typed_headers" SECONDS "-dict=fuzz/d
 
 http-structured-fields SECONDS="0": (_run "http_structured_fields" SECONDS "-max_len=65536 -timeout=10")
 
+http-file SECONDS="0": (_run "http_file" SECONDS "-dict=fuzz/dictionaries/http_file.dict -max_len=65536 -timeout=10")
+
 http-date SECONDS="0": (_run "http_date" SECONDS "-max_len=64")
+
+ip-checksum SECONDS="0": (_run "ip_checksum" SECONDS "-max_len=262145")
 
 dns-txt-rr SECONDS="0": (_run "dns_txt_rr" SECONDS "-max_len=4096")
 
@@ -46,6 +50,7 @@ masque-connect-udp SECONDS="0": (_run "masque_connect_udp" SECONDS "-max_len=700
 masque-tunnel-state SECONDS="0": (_run "masque_tunnel_state" SECONDS "-max_len=258 -timeout=10")
 
 ip-packet SECONDS="0": (_run "ip_packet" SECONDS "-max_len=65575 -timeout=10")
+ip-fragments SECONDS="0": (_run "ip_fragments" SECONDS "-max_len=65575 -timeout=10")
 
 masque-connect-ip SECONDS="0": (_run "masque_connect_ip" SECONDS "-max_len=65536 -timeout=10")
 
@@ -131,7 +136,7 @@ h3 SECONDS="0": (http-capsule SECONDS) (h3-frame SECONDS) (h3-settings SECONDS) 
 # Wire parsers of HTTP/1, PROXY protocol, WebSocket, SOCKS5, TLS ClientHello and gRPC.
 http1-server SECONDS="0": (_run "http1_server" SECONDS "-max_len=65536 -timeout=10")
 http1-client SECONDS="0": (_run "http1_client" SECONDS "-max_len=65536 -timeout=10")
-proxy-protocol SECONDS="0": (_run "proxy_protocol" SECONDS "-max_len=1024")
+proxy-protocol SECONDS="0": (_run "proxy_protocol" SECONDS "-dict=fuzz/dictionaries/proxy_protocol.dict -max_len=1024")
 ws-frame SECONDS="0": (_run "ws_frame" SECONDS "-max_len=65536 -timeout=10")
 socks5-codec SECONDS="0": (_run "socks5_codec" SECONDS "-max_len=1024")
 tls-client-hello SECONDS="0": (_run "tls_client_hello" SECONDS "-max_len=65536 -timeout=10")
@@ -145,6 +150,6 @@ multipart SECONDS="0": (multipart-codec SECONDS) (multipart-form-data SECONDS)
 wire SECONDS="0": (http1-server SECONDS) (http1-client SECONDS) (proxy-protocol SECONDS) (ws-frame SECONDS) (socks5-codec SECONDS) (tls-client-hello SECONDS) (grpc-frames SECONDS) (multipart SECONDS)
 
 # The pre-release smoke pass: a minute per target.
-all-60s: (ua "60") (h2 "60") (http-headers-x-robots-tag "60") (http-header-map "60") (http-typed-headers "60") (http-structured-fields "60") (http-deadlines "60") (icap "60") (quic "60") (h3 "60") (masque "60") (wire "60")
+all-60s: (ua "60") (h2 "60") (http-headers-x-robots-tag "60") (http-header-map "60") (http-file "60") (http-typed-headers "60") (http-structured-fields "60") (http-deadlines "60") (icap "60") (quic "60") (h3 "60") (masque "60") (wire "60")
 
 full: all-60s h2-main

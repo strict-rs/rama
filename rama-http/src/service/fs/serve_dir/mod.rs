@@ -1,7 +1,4 @@
-use crate::headers::encoding::{
-    SupportedEncodings, accept_encoding_qualities, parse_accept_encoding_headers,
-    parse_accept_encoding_wildcard_quality,
-};
+use crate::headers::encoding::{AcceptEncodingPreferences, SupportedEncodings};
 use crate::layer::set_status::SetStatus;
 use crate::mime::Mime;
 use crate::service::web::response::IntoResponse;
@@ -62,6 +59,7 @@ pub struct ServeDir<F = DefaultServeDirFallback> {
     base: DirSource,
     buf_chunk_size: usize,
     symlink_policy: ServeDirSymlinkPolicy,
+    file_io: ServeDirFileIo,
     hidden: HiddenPathFilter,
     ignore_multi_range_requests: bool,
     precompressed_variants: Option<PrecompressedVariants>,
@@ -97,6 +95,7 @@ impl ServeDir<DefaultServeDirFallback> {
             base,
             buf_chunk_size: DEFAULT_CAPACITY,
             symlink_policy: ServeDirSymlinkPolicy::default(),
+            file_io: ServeDirFileIo::default(),
             hidden: HiddenPathFilter::default(),
             ignore_multi_range_requests: false,
             precompressed_variants: None,
@@ -120,6 +119,7 @@ impl ServeDir<DefaultServeDirFallback> {
             base: DirSource::Filesystem(path.as_ref().to_path_buf()),
             buf_chunk_size: DEFAULT_CAPACITY,
             symlink_policy: ServeDirSymlinkPolicy::default(),
+            file_io: ServeDirFileIo::default(),
             // the single file is chosen by the operator, not by the request
             hidden: HiddenPathFilter::allow_all(),
             ignore_multi_range_requests: false,
@@ -207,6 +207,17 @@ impl<F> ServeDir<F> {
         /// do not resolve filesystem symlinks.
         pub fn symlink_policy(mut self, policy: ServeDirSymlinkPolicy) -> Self {
             self.symlink_policy = policy;
+            self
+        }
+    }
+
+    rama_utils::macros::generate_set_and_with! {
+        /// Set where the filesystem calls run that find, open and read a file.
+        ///
+        /// Defaults to [`ServeDirFileIo::BlockingPool`].
+        /// This only applies to filesystem-backed services.
+        pub fn file_io(mut self, file_io: ServeDirFileIo) -> Self {
+            self.file_io = file_io;
             self
         }
     }
@@ -384,6 +395,7 @@ impl<F> ServeDir<F> {
             base: self.base,
             buf_chunk_size: self.buf_chunk_size,
             symlink_policy: self.symlink_policy,
+            file_io: self.file_io,
             hidden: self.hidden,
             ignore_multi_range_requests: self.ignore_multi_range_requests,
             precompressed_variants: self.precompressed_variants,
@@ -467,13 +479,10 @@ impl<F> ServeDir<F> {
         // The request stays whole, body and extensions included, for the fallback.
         let (parts, body) = req.into_parts();
         let supported = self.precompressed_variants.unwrap_or_default();
-        let accepted: Vec<_> = parse_accept_encoding_headers(&parts.headers, supported).collect();
-        let negotiated_encodings: Vec<_> = accept_encoding_qualities(
-            &accepted,
-            parse_accept_encoding_wildcard_quality(&parts.headers),
-            supported,
-        )
-        .collect();
+        let negotiated_encodings =
+            AcceptEncodingPreferences::from_headers(&parts.headers, supported)
+                .qualities()
+                .collect();
         let file_request = open_file::FileRequest::new(
             &parts,
             negotiated_encodings,
@@ -502,6 +511,7 @@ impl<F> ServeDir<F> {
                 symlink_policy: self.symlink_policy,
                 hidden: &self.hidden,
             },
+            self.file_io,
         )
         .await;
 
@@ -540,6 +550,23 @@ where
             }
         }))
     }
+}
+
+/// Where [`ServeDir`]/[`ServeFile`](super::ServeFile) run the filesystem calls that
+/// find, open and read a requested file.
+///
+/// A file too large to be read whole streams its contents through the blocking
+/// pool in either mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ServeDirFileIo {
+    /// On the Tokio blocking pool, so a slow filesystem never holds up an async worker.
+    #[default]
+    BlockingPool,
+    /// On the async worker serving the request, saving two thread handoffs per request.
+    ///
+    /// Meant for trees on a local disk whose files stay in the page cache: every
+    /// call blocks that worker, and the tasks waiting on it, for as long as it takes.
+    Worker,
 }
 
 /// Controls whether [`ServeDir`]/[`ServeFile`](super::ServeFile) follow filesystem

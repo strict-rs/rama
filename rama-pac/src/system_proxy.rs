@@ -471,12 +471,21 @@ mod tests {
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn concurrent_factory_calls_share_one_resolver() {
+        #[cfg(feature = "test-utils")]
+        rama_js::test_utils::use_compilation_cache(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../target/tmp"
+        ));
         // Compile the process-wide engine before timing resolver construction.
         // The factory cache stays empty, so all callers still race to build it.
-        tokio::task::spawn_blocking(rama_js::JsRuntime::warm_up)
-            .await
-            .unwrap()
-            .unwrap();
+        tokio::task::spawn_blocking(|| {
+            rama_js::JsRuntime::builder()
+                .without_loop_iteration_limit()
+                .warm_up()
+        })
+        .await
+        .unwrap()
+        .unwrap();
         let factory = SystemPacProxy::new(crate::StaticPacScript::new(
             "function FindProxyForURL(url, host) { return 'DIRECT'; }",
         ));

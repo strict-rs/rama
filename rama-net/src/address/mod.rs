@@ -50,9 +50,17 @@ mod user_info;
 #[doc(inline)]
 pub use user_info::{UserInfo, UserInfoRef};
 
+mod ipv6_addr_with_opt_zone;
+#[doc(inline)]
+pub use ipv6_addr_with_opt_zone::{Ipv6AddrWithOptZone, reject_named_zone};
+
 mod socket_address;
 #[doc(inline)]
-pub use socket_address::SocketAddress;
+pub use socket_address::{SocketAddress, SocketAddressV4, SocketAddressV6};
+
+mod connector_target;
+#[doc(inline)]
+pub use connector_target::ConnectorTarget;
 
 mod proxy;
 

@@ -21,6 +21,7 @@ use rama_core::{
     telemetry::tracing::{Instrument, Span, debug, debug_span},
 };
 use rama_net::{
+    address::SocketAddress,
     gate::{DatagramGates, GateDirection, StreamGates},
     stream::SocketInfo,
 };
@@ -50,8 +51,8 @@ use crate::{
     },
     proto::{
         AdmissionLease, ConnectionError, ConnectionHandle, ConnectionStats, EndpointEvent, Event,
-        GatedDatagramStats, NegotiatedTlsParameters, SendDatagramError as ProtoSendDatagramError,
-        SendPermit, StreamEvent,
+        GatedDatagramStats, NegotiatedTlsParameters, ReceivedDatagram,
+        SendDatagramError as ProtoSendDatagramError, SendPermit, StreamEvent, same_network_address,
     },
 };
 
@@ -1218,6 +1219,13 @@ impl<P> Connection<P> {
     /// Receive an application datagram
     pub fn read_datagram(&self) -> ReadDatagram<'_> {
         ReadDatagram {
+            read: self.read_datagram_with_sequence(),
+        }
+    }
+
+    /// Receive an application datagram with its position in receive frame order.
+    pub fn read_datagram_with_sequence(&self) -> ReadDatagramWithSequence<'_> {
+        ReadDatagramWithSequence {
             conn: &self.0,
             notify: self.0.shared.datagram_received.notified(),
         }
@@ -1614,7 +1622,7 @@ impl<P> Connection<P> {
             .state
             .lock()
             .inner
-            .may_send_cid(seq, crate::proto::Peer::Network(remote))
+            .may_send_cid(seq, crate::proto::Peer::from(remote))
     }
 
     /// Tests: whether a datagram carrying the identifier numbered `seq` has gone out towards
@@ -1923,6 +1931,16 @@ impl<P> Connection<P> {
         self.0.state.lock().inner.datagrams().received_len()
     }
 
+    /// The oldest datagram still queued for reading, in transport acceptance order.
+    pub fn next_received_datagram_sequence(&self) -> Option<u64> {
+        self.0
+            .state
+            .lock()
+            .inner
+            .datagrams()
+            .next_received_sequence()
+    }
+
     /// Whether this connection accepts QUIC DATAGRAM frames from its peer: this endpoint
     /// advertised `max_datagram_frame_size` (RFC 9221 §3), whatever the peer supports.
     pub fn datagram_receive_enabled(&self) -> bool {
@@ -2017,6 +2035,13 @@ impl<P> Connection<P> {
     /// fixed for the lifetime of the connection.
     pub fn stable_id(&self) -> usize {
         self.0.stable_id()
+    }
+
+    /// Queue a PING frame to elicit an acknowledgment and refresh the peer's idle timer.
+    pub fn ping(&self) {
+        let mut state = self.0.state.lock();
+        state.inner.ping();
+        state.wake();
     }
 
     /// Update traffic keys now, without waiting for the usage limit that would force one.
@@ -2180,7 +2205,7 @@ impl<P> Connection<P> {
 
     /// The bound address of the transport currently used for this connection's sends.
     /// A wildcard address describes the socket binding, not the selected interface.
-    pub fn local_socket_address(&self) -> Option<rama_net::address::SocketAddress> {
+    pub fn local_socket_address(&self) -> Option<SocketAddress> {
         self.0
             .state
             .lock()
@@ -2191,10 +2216,7 @@ impl<P> Connection<P> {
 
     /// Inspect native migration constraints before preparing a replacement transport.
     /// A later rebind still observes current protocol state; this does not reserve a move.
-    pub fn local_migration_capability(
-        &self,
-        address: rama_net::address::SocketAddress,
-    ) -> LocalMigrationCapability {
+    pub fn local_migration_capability(&self, address: SocketAddress) -> LocalMigrationCapability {
         let state = self.0.state.lock();
         if state.error.is_some() {
             return LocalMigrationCapability::Closed;
@@ -2205,7 +2227,8 @@ impl<P> Connection<P> {
         if state
             .socket
             .as_ref()
-            .is_some_and(|socket| socket.local_addr() == Some(SocketAddr::from(address)))
+            .and_then(Sender::local_addr)
+            .is_some_and(|local| address == local)
         {
             return LocalMigrationCapability::SameAddress;
         }
@@ -2537,20 +2560,38 @@ impl NewStream {
     }
 }
 
-/// Refused datagrams one [`ReadDatagram`] poll discards before yielding.
+/// Refused datagrams one poll discards before yielding.
 const GATED_DATAGRAMS_PER_POLL: usize = 32;
 
 pin_project! {
     /// Future produced by [`Connection::read_datagram`]
     pub struct ReadDatagram<'a> {
+        #[pin]
+        read: ReadDatagramWithSequence<'a>,
+    }
+}
+
+impl Future for ReadDatagram<'_> {
+    type Output = Result<Bytes, ConnectionError>;
+    fn poll(self: Pin<&mut Self>, ctx: &mut Context<'_>) -> Poll<Self::Output> {
+        self.project()
+            .read
+            .poll(ctx)
+            .map_ok(|datagram| datagram.payload)
+    }
+}
+
+pin_project! {
+    /// Future produced by [`Connection::read_datagram_with_sequence`].
+    pub struct ReadDatagramWithSequence<'a> {
         conn: &'a ConnectionRef,
         #[pin]
         notify: Notified<'a>,
     }
 }
 
-impl Future for ReadDatagram<'_> {
-    type Output = Result<Bytes, ConnectionError>;
+impl Future for ReadDatagramWithSequence<'_> {
+    type Output = Result<ReceivedDatagram, ConnectionError>;
     fn poll(self: Pin<&mut Self>, ctx: &mut Context<'_>) -> Poll<Self::Output> {
         let mut this = self.project();
         let mut refused = 0;
@@ -2567,7 +2608,7 @@ impl Future for ReadDatagram<'_> {
             drop(state);
             if this
                 .conn
-                .admit_datagram(&gates, GateDirection::Read, x.len())
+                .admit_datagram(&gates, GateDirection::Read, x.payload.len())
             {
                 return Poll::Ready(Ok(x));
             }
@@ -2709,10 +2750,11 @@ impl ConnectionRef {
         admission: Option<AdmissionLease>,
     ) -> Self {
         conn.set_spin_local_address(socket.local_addr());
+        conn.set_preferred_address_interface(socket.interface());
         let extensions = Extensions::new();
         let socket_info = conn.remote_address().address().map(|peer| {
             extensions.insert_arc(Arc::new(SocketInfo::new(
-                known_local_address(socket.local_addr(), conn.local_ip()).map(Into::into),
+                known_local_address(socket.local_addr(), conn.path_local()).map(Into::into),
                 peer.into(),
             )))
         });
@@ -3031,7 +3073,10 @@ impl ConnectionInner {
             } else {
                 let released = match offered {
                     LocalSocket::Owned(sender)
-                        if sender.local_addr() != Some(local) && !sender.can_select_source() =>
+                        if !sender
+                            .local_addr()
+                            .is_some_and(|bound| same_network_address(bound, local))
+                            && !sender.can_select_source() =>
                     {
                         // That socket is not bound to the path's address and cannot put another
                         // source on the wire, so it cannot honour this path after all. The
@@ -3380,14 +3425,18 @@ impl State {
             return Station::Primary;
         };
         let ours = self.socket.as_ref().is_some_and(|socket| {
-            socket.local_addr() == Some(local)
-                || self.covered_local == Some((socket.socket_id(), local))
+            socket
+                .local_addr()
+                .is_some_and(|bound| same_network_address(bound, local))
+                || self.covered_local.is_some_and(|(id, covered)| {
+                    id == socket.socket_id() && same_network_address(covered, local)
+                })
         });
         if ours {
             return Station::Primary;
         }
         match self.aside.as_ref() {
-            Some(slot) if slot.serves == local => Station::Aside,
+            Some(slot) if same_network_address(slot.serves, local) => Station::Aside,
             _ => Station::Ask(local),
         }
     }
@@ -3603,7 +3652,7 @@ impl State {
                 self.note_descriptor(&held, Outcome::Sent, reported);
                 work.advanced = true;
                 work.sent = true;
-                if serves == self.inner.path_local() {
+                if crate::proto::same_optional_network_address(serves, self.inner.path_local()) {
                     self.promote_aside();
                 }
                 Placed::Done
@@ -4024,6 +4073,8 @@ impl State {
     fn update_spin_local(&mut self) {
         if let Some(socket) = &self.socket {
             self.inner.set_spin_local_address(socket.local_addr());
+            self.inner
+                .set_preferred_address_interface(socket.interface());
         }
     }
 
@@ -4059,7 +4110,7 @@ impl State {
             return;
         }
         let local_addr =
-            known_local_address(socket.local_addr(), self.inner.local_ip()).map(Into::into);
+            known_local_address(socket.local_addr(), self.inner.path_local()).map(Into::into);
         let (Some(info), Some(peer)) = (&self.socket_info, self.inner.remote_address().address())
         else {
             return;
@@ -4248,7 +4299,7 @@ impl State {
         if current.is_none() {
             return Switch::Never;
         }
-        if candidate.local_addr() == current {
+        if crate::proto::same_optional_network_address(current, candidate.local_addr()) {
             return Switch::SameAddress;
         }
         self.migration_switch()
@@ -4565,7 +4616,7 @@ mod tests {
     #[test]
     fn only_a_single_datagram_above_the_confirmed_mtu_is_an_mtu_probe() {
         let transmit = |size, segment_size| crate::proto::Transmit {
-            destination: crate::proto::Peer::Network(SocketAddr::from(([127, 0, 0, 1], 443))),
+            destination: crate::proto::Peer::from(SocketAddr::from(([127, 0, 0, 1], 443))),
             ecn: None,
             size,
             segment_size,

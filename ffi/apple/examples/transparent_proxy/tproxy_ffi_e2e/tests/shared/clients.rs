@@ -594,7 +594,7 @@ impl UdpFfiSession {
     pub(crate) fn new(engine: Arc<EngineHandle>, remote_addr: SocketAddr) -> Self {
         let (tx, events) = mpsc::unbounded_channel();
         let context = Box::into_raw(Box::new(UdpCallbackContext { sender: tx })) as usize;
-        let remote_host = remote_addr.ip().to_string().into_bytes();
+        let remote_host = super::ffi_endpoint_host(remote_addr);
         let meta = bindings::RamaTransparentProxyFlowMeta {
             protocol: bindings::RamaTransparentProxyFlowProtocol_RAMA_FLOW_PROTOCOL_UDP,
             remote_endpoint: bindings::RamaTransparentProxyFlowEndpoint {
@@ -1153,12 +1153,12 @@ fn proxy_address(proxy_kind: ProxyKind, proxy_addr: std::net::SocketAddr) -> Opt
         ProxyKind::None => return None,
         ProxyKind::Http => ProxyAddress {
             protocol: ProxyProtocol::HTTP,
-            address: HostWithPort::from(proxy_addr),
+            address: HostWithPort::from(proxy_addr).into(),
             credential: None,
         },
         ProxyKind::Socks5 => ProxyAddress {
             protocol: ProxyProtocol::SOCKS5,
-            address: HostWithPort::from(proxy_addr),
+            address: HostWithPort::from(proxy_addr).into(),
             credential: None,
         },
     };

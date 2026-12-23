@@ -1,18 +1,31 @@
 use std::{
     ffi::{c_char, c_void},
+    num::NonZeroU32,
     path::PathBuf,
     ptr,
 };
 
-use rama_net::address::{Host, HostWithPort};
+#[cfg(feature = "interface-index-cache")]
+use std::{
+    cell::RefCell,
+    io,
+    time::{Duration, Instant},
+};
+
+use rama_net::{
+    address::{Host, HostWithPort, Ipv6AddrWithOptZone},
+    socket::interface_index_by_name,
+};
 use rama_utils::str::NonEmptyStr;
 
-use crate::ffi::BytesView;
-use crate::process::AuditToken;
-use crate::tproxy::{
-    self, NwAttribution, NwEgressParameters as RustNwEgressParameters, NwInterfaceType,
-    NwMultipathServiceType, NwServiceClass,
-    TransparentProxyFlowAction as RustTransparentProxyFlowAction, TransparentProxyFlowProtocol,
+use crate::{
+    ffi::BytesView,
+    process::AuditToken,
+    tproxy::{
+        self, NwAttribution, NwEgressParameters as RustNwEgressParameters, NwInterfaceType,
+        NwMultipathServiceType, NwServiceClass,
+        TransparentProxyFlowAction as RustTransparentProxyFlowAction, TransparentProxyFlowProtocol,
+    },
 };
 
 /// UDP datagrams one engine dropped, per cause; see [`tproxy::UdpDropCounts`].
@@ -111,6 +124,37 @@ pub struct TransparentFlowEndpoint {
     pub port: u16,
 }
 
+#[cfg(feature = "interface-index-cache")]
+struct InterfaceIndexCache {
+    name: Box<str>,
+    index: NonZeroU32,
+    recorded: Instant,
+}
+
+#[cfg(feature = "interface-index-cache")]
+impl InterfaceIndexCache {
+    fn lookup(name: &str) -> io::Result<NonZeroU32> {
+        thread_local! {
+            static LAST: RefCell<Option<InterfaceIndexCache>> = const { RefCell::new(None) };
+        }
+        LAST.with_borrow_mut(|last| {
+            if let Some(entry) = last
+                && entry.name.as_ref() == name
+                && entry.recorded.elapsed() < Duration::from_secs(60)
+            {
+                return Ok(entry.index);
+            }
+            let index = interface_index_by_name(name)?;
+            *last = Some(Self {
+                name: name.into(),
+                index,
+                recorded: Instant::now(),
+            });
+            Ok(index)
+        })
+    }
+}
+
 impl TransparentFlowEndpoint {
     /// # Safety
     ///
@@ -119,14 +163,39 @@ impl TransparentFlowEndpoint {
     /// the duration of this call. The result owns a copy; non-UTF-8 or
     /// unparsable hosts yield `None`.
     pub unsafe fn as_optional_host_with_port(&self) -> Option<HostWithPort> {
+        // SAFETY: the caller supplies the byte range for this call.
+        unsafe { self.as_optional_endpoint() }.map(|(endpoint, _)| endpoint)
+    }
+
+    /// The endpoint and the IPv6 zone the system appended to its literal, if any.
+    ///
+    /// # Safety
+    ///
+    /// Same as [`Self::as_optional_host_with_port`].
+    pub unsafe fn as_optional_endpoint(&self) -> Option<(HostWithPort, Option<NonZeroU32>)> {
         if self.port == 0 {
             return None;
         }
 
-        // SAFETY: `opt_utf8_to_host` needs the byte-range contract for this
-        // call, which is this fn's precondition.
-        let host = unsafe { opt_utf8_to_host(self.host_utf8, self.host_utf8_len) }?;
-        Some(HostWithPort::new(host, self.port))
+        // SAFETY: the caller supplies the byte range for this call.
+        let host = unsafe { opt_utf8(self.host_utf8, self.host_utf8_len) }?;
+        if let Ok(host) = Host::try_from(host) {
+            return Some((HostWithPort::new(host, self.port), None));
+        }
+
+        let literal = host
+            .strip_prefix('[')
+            .and_then(|host| host.strip_suffix(']'))
+            .unwrap_or(host);
+        #[cfg(feature = "interface-index-cache")]
+        let lookup = InterfaceIndexCache::lookup;
+        #[cfg(not(feature = "interface-index-cache"))]
+        let lookup = interface_index_by_name;
+        let address = Ipv6AddrWithOptZone::parse_with_zone_lookup(literal, lookup).ok()?;
+        Some((
+            HostWithPort::new(Host::Address(address.ip.into()), self.port),
+            NonZeroU32::new(address.scope_id),
+        ))
     }
 }
 
@@ -227,15 +296,18 @@ impl TransparentProxyFlowMeta {
             .then_some(self.local_interface_index);
         let is_bound = self.is_bound_is_set.then_some(self.is_bound);
 
+        // SAFETY: see `source_app_audit_token` above.
+        let (remote_endpoint, remote_scope_id) =
+            unsafe { self.remote_endpoint.as_optional_endpoint() }.unzip();
+        // SAFETY: see `source_app_audit_token` above.
+        let (local_endpoint, local_scope_id) =
+            unsafe { self.local_endpoint.as_optional_endpoint() }.unzip();
+
         Ok(tproxy::TransparentProxyFlowMeta::new(protocol)
-            .maybe_with_remote_endpoint(
-                // SAFETY: see `source_app_audit_token` above.
-                unsafe { self.remote_endpoint.as_optional_host_with_port() },
-            )
-            .maybe_with_local_endpoint(
-                // SAFETY: see `source_app_audit_token` above.
-                unsafe { self.local_endpoint.as_optional_host_with_port() },
-            )
+            .maybe_with_remote_endpoint(remote_endpoint)
+            .maybe_with_local_endpoint(local_endpoint)
+            .maybe_with_remote_scope_id(remote_scope_id.flatten())
+            .maybe_with_local_scope_id(local_scope_id.flatten())
             .maybe_with_source_app_signing_identifier(
                 // SAFETY: see `source_app_audit_token` above.
                 unsafe {
@@ -573,6 +645,16 @@ pub struct TransparentProxyUdpSessionCallbacks {
     /// one leased global-pressure scheduling credit which must be ACKed via
     /// `rama_transparent_proxy_udp_session_on_client_read_complete` after the
     /// foreign read completes and before its datagrams are submitted.
+    pub on_client_read_demand: Option<unsafe extern "C" fn(*mut c_void, u64)>,
+    pub on_server_closed: Option<unsafe extern "C" fn(*mut c_void)>,
+}
+
+/// UDP session callbacks with the versioned native peer view.
+#[repr(C)]
+pub struct TransparentProxyUdpSessionCallbacksV2 {
+    pub context: *mut c_void,
+    pub on_server_datagram:
+        Option<unsafe extern "C" fn(*mut c_void, BytesView, crate::ffi::UdpPeerViewV2)>,
     pub on_client_read_demand: Option<unsafe extern "C" fn(*mut c_void, u64)>,
     pub on_server_closed: Option<unsafe extern "C" fn(*mut c_void)>,
 }
@@ -940,16 +1022,6 @@ unsafe fn opt_utf8_to_boxed_str(ptr: *const c_char, len: usize) -> Option<Box<st
 
 /// # Safety
 ///
-/// Same as [`opt_utf8_to_non_empty_str`].
-unsafe fn opt_utf8_to_host(ptr: *const c_char, len: usize) -> Option<Host> {
-    // SAFETY: `opt_utf8` needs the byte-range contract for the borrow, which
-    // ends at the copy below; the precondition covers this call.
-    let raw = unsafe { opt_utf8(ptr, len) }?;
-    Host::try_from(raw).ok()
-}
-
-/// # Safety
-///
 /// The caller must ensure `(ptr, len)` meets the
 /// [byte-range contract](crate::ffi::BytesView#byte-range-contract) for all
 /// of `'a`. Non-UTF-8 or blank text yields `None`.
@@ -990,7 +1062,7 @@ unsafe fn opt_audit_token(ptr: *const u8, len: usize) -> Option<AuditToken> {
 // header compiles on 64-bit Apple targets).
 #[cfg(target_pointer_width = "64")]
 const _: () = {
-    use crate::ffi::{BytesOwned, BytesOwnedView, BytesView, UdpPeerView};
+    use crate::ffi::{BytesOwned, BytesOwnedView, BytesView, UdpPeerView, UdpPeerViewV2};
     use std::mem::{align_of, offset_of, size_of};
 
     macro_rules! pin {
@@ -1088,7 +1160,14 @@ const _: () = {
         host_utf8_len = 16,
         port = 24,
         scope_id = 28);
+    pin!(UdpPeerViewV2, 40, 8; peer = 0, flow_info = 32);
+
     pin!(TransparentProxyUdpSessionCallbacks, 32, 8;
+        context = 0,
+        on_server_datagram = 8,
+        on_client_read_demand = 16,
+        on_server_closed = 24);
+    pin!(TransparentProxyUdpSessionCallbacksV2, 32, 8;
         context = 0,
         on_server_datagram = 8,
         on_client_read_demand = 16,
@@ -1171,9 +1250,88 @@ const _: () = {
     assert!(size_of::<PromoteConfirmStatus>() == 1);
 };
 
+/// Callback ownership for the exported `transparent_proxy_ffi!` macro.
+/// Public so the macro can expand in downstream crates. The callbacks
+/// are independent of the lifetime of the engine handle.
+#[doc(hidden)]
+pub struct RuleWriter {
+    context: *mut c_void,
+    apply: unsafe extern "C" fn(*mut c_void, *const TransparentProxyConfig, *mut c_void),
+    release: unsafe extern "C" fn(*mut c_void),
+}
+
+// SAFETY: the registration contract requires thread-safe Swift callbacks and context.
+unsafe impl Send for RuleWriter {}
+// SAFETY: the context is immutable and shared until the last writer drops.
+unsafe impl Sync for RuleWriter {}
+
+impl Drop for RuleWriter {
+    fn drop(&mut self) {
+        // SAFETY: registration transferred a single retain to this writer.
+        unsafe { (self.release)(self.context) }
+    }
+}
+
+type RuleCompletion = crate::tproxy::engine::rules::Completion;
+
+impl RuleWriter {
+    /// # Safety
+    /// Context must be retained for use on any thread until release. Apply
+    /// must copy borrowed config synchronously and complete exactly once.
+    pub unsafe fn install(
+        engine: &tproxy::BoxedTransparentProxyEngine,
+        context: *mut c_void,
+        apply: unsafe extern "C" fn(*mut c_void, *const TransparentProxyConfig, *mut c_void),
+        release: unsafe extern "C" fn(*mut c_void),
+    ) {
+        let writer = Self {
+            context,
+            apply,
+            release,
+        };
+        let mut startup = engine.transparent_proxy_config();
+        startup.set_rules(Vec::new());
+        engine.install_rule_writer(std::sync::Arc::new(move |rules, done| {
+            let config = TransparentProxyConfig::from_rust_type(&startup.clone().with_rules(rules));
+            writer.submit(config, done);
+        }));
+    }
+
+    fn submit(&self, config: TransparentProxyConfig, done: RuleCompletion) {
+        let token = Box::into_raw(Box::new(done)).cast();
+        // SAFETY: Swift borrows config only during apply and owns the completion
+        // token until it calls complete, including on synchronous rejection.
+        unsafe { (self.apply)(self.context, &raw const config, token) };
+        // SAFETY: the synchronous borrow has ended and submit owns all fields.
+        unsafe { config.free() };
+    }
+
+    /// # Safety
+    /// Token must be consumed once. Error is null or a valid C string for this call.
+    pub unsafe fn complete(token: *mut c_void, error: *const c_char) {
+        // SAFETY: token originates from submit and is returned exactly once.
+        let done = unsafe { Box::from_raw(token.cast::<RuleCompletion>()) };
+        let result = if error.is_null() {
+            Ok(())
+        } else {
+            // SAFETY: the caller keeps the NUL-terminated string alive for this call.
+            let message = unsafe { std::ffi::CStr::from_ptr(error) };
+            Err(std::io::Error::other(
+                message.to_string_lossy().into_owned(),
+            ))
+        };
+        done(result);
+    }
+}
+
 #[cfg(test)]
 mod tests {
-    use std::ptr;
+    use std::{net::IpAddr, num::NonZeroU32, ptr};
+
+    use rama_net::{
+        address::{HostWithPort, SocketAddress, SocketAddressV6},
+        socket::interfaces,
+    };
 
     use crate::tproxy::{
         self, NwInterfaceType, TransparentProxyFlowProtocol, TransparentProxyNetworkRule,
@@ -1620,18 +1778,25 @@ mod tests {
     #[test]
     fn flow_meta_decodes_interface_and_hostname() {
         let hostname = "api.github.com";
-        let iface = "utun4";
+        let iface = "lo0";
+        let zone = interfaces()
+            .unwrap()
+            .iter()
+            .find(|interface| interface.name() == iface)
+            .and_then(|interface| interface.index())
+            .unwrap();
+        let remote_host = "fe80::1%lo0";
         let meta = TransparentProxyFlowMeta {
             protocol: TransparentProxyFlowProtocol::Tcp.as_u32(),
             remote_endpoint: TransparentFlowEndpoint {
-                host_utf8: ptr::null(),
-                host_utf8_len: 0,
-                port: 0,
+                host_utf8: remote_host.as_ptr().cast(),
+                host_utf8_len: remote_host.len(),
+                port: 443,
             },
             local_endpoint: TransparentFlowEndpoint {
-                host_utf8: ptr::null(),
-                host_utf8_len: 0,
-                port: 0,
+                host_utf8: remote_host.as_ptr().cast(),
+                host_utf8_len: remote_host.len(),
+                port: 443,
             },
             source_app_signing_identifier_utf8: ptr::null(),
             source_app_signing_identifier_utf8_len: 0,
@@ -1645,24 +1810,62 @@ mod tests {
             remote_hostname_utf8_len: hostname.len(),
             local_interface_name_utf8: iface.as_ptr().cast(),
             local_interface_name_utf8_len: iface.len(),
-            local_interface_index: 14,
+            local_interface_index: zone,
             local_interface_index_is_set: true,
             // 2 == NwInterfaceType::Other (utun/VPN tunnels report as "other").
             local_interface_type: 2,
             local_interface_type_is_set: true,
-            is_bound: true,
+            is_bound: false,
             is_bound_is_set: true,
         };
 
-        // SAFETY: the two utf8 fields point at the `hostname`/`iface` str
-        // literals (valid for this scope, matching lengths); all other
-        // pointers are null with len 0.
+        // SAFETY: the UTF-8 fields borrow string literals for the call.
         let owned = unsafe { meta.as_owned_rust_type() }.expect("known protocol decodes");
         assert_eq!(owned.remote_hostname.as_deref(), Some("api.github.com"));
-        assert_eq!(owned.local_interface_name.as_deref(), Some("utun4"));
+        assert_eq!(owned.local_interface_name.as_deref(), Some(iface));
         assert_eq!(owned.local_interface_type, Some(NwInterfaceType::Other));
-        assert_eq!(owned.local_interface_index, Some(14));
-        assert_eq!(owned.is_bound, Some(true));
+        assert_eq!(owned.local_interface_index, Some(zone));
+        assert_eq!(owned.is_bound, Some(false));
+        let expected = SocketAddress::from(SocketAddressV6::new(
+            "fe80::1".parse().unwrap(),
+            443,
+            0,
+            zone,
+        ));
+        assert_eq!(owned.remote_endpoint, Some(HostWithPort::from(expected)));
+        assert_eq!(owned.remote_scope_id, NonZeroU32::new(zone));
+        assert_eq!(owned.remote_socket_address().unwrap(), expected);
+        assert_eq!(owned.local_socket_address().unwrap(), expected);
+    }
+
+    #[test]
+    fn rejects_unrepresentable_explicit_multicast_zones() {
+        for host in [
+            "[ff05::123%4294967296]",
+            "ff05::123%lo0",
+            "[fe80::1%4294967296]",
+        ] {
+            let endpoint = TransparentFlowEndpoint {
+                host_utf8: host.as_ptr().cast(),
+                host_utf8_len: host.len(),
+                port: 53,
+            };
+            // SAFETY: the endpoint borrows the host for the call.
+            assert!(unsafe { endpoint.as_optional_host_with_port() }.is_none());
+        }
+        let host = "[ff05::123%7]";
+        let endpoint = TransparentFlowEndpoint {
+            host_utf8: host.as_ptr().cast(),
+            host_utf8_len: host.len(),
+            port: 53,
+        };
+        // SAFETY: the endpoint borrows the host for the call.
+        let (address, zone) = unsafe { endpoint.as_optional_endpoint() }.unwrap();
+        assert_eq!(
+            address,
+            HostWithPort::from(("ff05::123".parse::<IpAddr>().unwrap(), 53))
+        );
+        assert_eq!(zone, NonZeroU32::new(7));
     }
 
     #[test]

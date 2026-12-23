@@ -23,6 +23,20 @@ mod http_version_proxy;
     )
 ))]
 mod quic_client_server;
+
+#[cfg(all(
+    feature = "http-full",
+    feature = "haproxy",
+    feature = "quic",
+    feature = "udp",
+    any(
+        feature = "boring",
+        feature = "rustls-aws-lc",
+        feature = "rustls-openssl"
+    )
+))]
+mod ingress_proxy;
+
 #[cfg(all(feature = "http-full", feature = "boring"))]
 mod quic_h3_mitm_proxy;
 #[cfg(all(
@@ -57,6 +71,8 @@ mod http_blocking_https_client;
 mod http_connect_proxy;
 #[cfg(feature = "http-full")]
 mod http_declarative_partial_updates;
+#[cfg(feature = "http-full")]
+mod http_files;
 #[cfg(feature = "http-full")]
 mod http_form;
 #[cfg(all(feature = "grpc", feature = "http-full"))]

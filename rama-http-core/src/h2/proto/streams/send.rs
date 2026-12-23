@@ -7,7 +7,18 @@ use crate::h2::proto::{self, Error, Initiator, PeerSettingsState};
 
 use rama_core::bytes::Buf;
 use rama_core::telemetry::tracing;
-use rama_http_types::proto::h2::frame::{self, Reason};
+use rama_http_types::{
+    header::{
+        TE,
+        hop_by_hop::{is_connection_specific_header, is_te_trailers},
+        is_valid_h2_h3_field_value,
+    },
+    proto::{
+        SentHeaderValueWhitespace,
+        h2::frame::{self, Reason},
+    },
+};
+use rama_utils::bytes::trim_ows;
 use tokio::io::AsyncWrite;
 
 use std::cmp::Ordering;
@@ -19,6 +30,9 @@ use std::task::{Context, Poll, Waker};
 pub(super) struct Send {
     /// Stream identifier to use for next initialized stream.
     next_stream_id: Result<StreamId, StreamIdOverflow>,
+
+    /// Whether sent field values may keep outer SP and HTAB.
+    header_value_whitespace: SentHeaderValueWhitespace,
 
     /// Any streams with a higher ID are ignored.
     ///
@@ -61,6 +75,7 @@ impl Send {
     pub(super) fn try_new(config: &Config) -> Result<Self, crate::h2::proto::Error> {
         Ok(Self {
             init_window_sz: config.remote_init_window_sz,
+            header_value_whitespace: config.sent_header_value_whitespace,
             max_stream_id: StreamId::MAX,
             next_stream_id: Ok(config.local_next_stream_id),
             prioritize: Prioritize::try_new(config)?,
@@ -87,31 +102,33 @@ impl Send {
         Ok(stream_id)
     }
 
-    fn check_headers(fields: &rama_http_types::HeaderMap) -> Result<(), UserError> {
-        // RFC 9113 Section 8.2.1: a field value must not contain NUL, CR or LF,
-        // or start or end with SP or HTAB. Checked constructors allow outer
-        // whitespace for HTTP/1, so validate again at the HTTP/2 boundary.
-        if fields.ordered_iter().any(|(_, value)| {
-            !rama_http_types::header::is_valid_h2_h3_field_value(value.as_bytes())
-        }) {
-            tracing::debug!("invalid HTTP/2 header field value found");
-            return Err(UserError::MalformedHeaders);
-        }
-
-        // RFC 9113 Section 8.2.2: Connection-Specific Header Fields.
-        if rama_http_types::header::hop_by_hop::CONNECTION_SPECIFIC_HEADERS
-            .into_iter()
-            .any(|name| fields.contains_key(name))
-        {
-            tracing::debug!("illegal connection-specific headers found");
-            return Err(UserError::MalformedHeaders);
-        } else if fields
-            .get_all(rama_http_types::header::TE)
-            .iter()
-            .any(|te| !rama_http_types::header::hop_by_hop::is_te_trailers(te.as_bytes()))
-        {
-            tracing::debug!("illegal connection-specific headers found");
-            return Err(UserError::MalformedHeaders);
+    /// Validate outbound fields; `te_allowed` is whether the block may carry
+    /// `TE: trailers`, which RFC 9113 §8.2.2 only allows outside responses.
+    fn check_headers(
+        &self,
+        fields: &rama_http_types::HeaderMap,
+        te_allowed: bool,
+    ) -> Result<(), UserError> {
+        for (name, value) in fields.ordered_iter() {
+            // RFC 9113 Section 8.2.1: a field value must not contain NUL, CR or LF,
+            // or start or end with SP or HTAB. Checked constructors allow outer
+            // whitespace for HTTP/1, so validate again at the HTTP/2 boundary,
+            // unless the outer whitespace this field may keep is preserved.
+            if !is_valid_h2_h3_field_value(value.as_bytes())
+                && !(value.has_outer_whitespace()
+                    && !self.header_value_whitespace.trims(name)
+                    && is_valid_h2_h3_field_value(trim_ows(value.as_bytes())))
+            {
+                tracing::debug!("invalid HTTP/2 header field value found");
+                return Err(UserError::MalformedHeaders);
+            }
+            // RFC 9113 Section 8.2.2: Connection-Specific Header Fields.
+            if is_connection_specific_header(name)
+                || name == TE && !(te_allowed && is_te_trailers(value.as_bytes()))
+            {
+                tracing::debug!("illegal connection-specific headers found");
+                return Err(UserError::MalformedHeaders);
+            }
         }
         Ok(())
     }
@@ -133,7 +150,7 @@ impl Send {
             self.init_window_sz
         );
 
-        Self::check_headers(frame.fields())?;
+        self.check_headers(frame.fields(), true)?;
 
         // Queue the frame for sending
         self.prioritize
@@ -151,7 +168,7 @@ impl Send {
         counts: &mut Counts,
         task: &mut Option<Waker>,
     ) -> Result<(), UserError> {
-        Self::check_headers(frame.fields())?;
+        self.check_headers(frame.fields(), frame.pseudo().method.is_some())?;
 
         let end_stream = frame.is_end_stream();
 
@@ -202,7 +219,7 @@ impl Send {
         );
 
         // Validate headers
-        Self::check_headers(frame.fields())?;
+        self.check_headers(frame.fields(), false)?;
         debug_assert!(
             frame.is_informational(),
             "Frame must be informational (1xx status code) at this point. Validation should happen at the public API boundary."
@@ -349,8 +366,9 @@ impl Send {
         // receive path treats such a header as malformed. Validate here too so a
         // caller cannot make this crate *generate* a message §8.2.2 forbids.
         // Checked before the state transition so a rejected call leaves the stream
-        // untouched and still able to send valid trailers.
-        Self::check_headers(frame.fields())?;
+        // untouched and still able to send valid trailers. `TE` never belongs in a
+        // trailer section, not even as `TE: trailers`.
+        self.check_headers(frame.fields(), false)?;
 
         // TODO: Should this logic be moved into state.rs?
         if !stream.state.is_send_streaming() {
@@ -555,6 +573,8 @@ impl Send {
         // track the negative flow-control window and MUST NOT send new
         // flow-controlled frames until it receives WINDOW_UPDATE frames that
         // cause the flow-control window to become positive.
+        // Each change walks every stream in the store to adjust its send window (RFC 9113
+        // §6.9.2). A SETTINGS frame rate cap or lazy window accounting would bound that work.
         if let Some(val) = settings.config.initial_window_size {
             let old_val = self.init_window_sz;
             self.init_window_sz = val;

@@ -130,6 +130,9 @@ use tokio::{
 use tokio_util::sync::CancellationToken;
 
 const TEST_TIMEOUT: Duration = Duration::from_secs(15);
+// A loaded runner can take longer than the production 300 ms attempt budget
+// to set up local TLS. Leave time for fallback inside the outer test timeout.
+const LOCAL_ATTEMPT_TIMEOUT: Duration = TEST_TIMEOUT.checked_div(2).unwrap();
 
 #[derive(Debug)]
 struct Observation {
@@ -384,7 +387,7 @@ fn client(
     tls: TlsClientConfig,
     cache: AltSvcCache,
 ) -> impl Service<Request, Output = Response, Error: Debug> {
-    client_with_attempt_timeout(tls, cache, None)
+    client_with_attempt_timeout(tls, cache, Some(LOCAL_ATTEMPT_TIMEOUT))
 }
 
 fn client_with_attempt_timeout(
@@ -448,7 +451,7 @@ async fn client_with_http3_cache(
     impl Service<Request, Output = Response, Error: Debug>,
     Endpoint,
 ) {
-    client_with_http3_cache_and_timeout(tls, cache, None).await
+    client_with_http3_cache_and_timeout(tls, cache, Some(LOCAL_ATTEMPT_TIMEOUT)).await
 }
 
 async fn client_with_http3_cache_and_timeout(
@@ -659,7 +662,9 @@ async fn client_falls_back_when_advertised_h3_is_unreachable() {
         "h3=\"{}\"",
         unavailable.local_addr().unwrap()
     )));
-    let (client, endpoint) = client_with_http3(tls).await;
+    // This case specifically exercises the production fallback timer.
+    let (client, endpoint) =
+        client_with_http3_cache_and_timeout(tls, AltSvcCache::default(), None).await;
     let request = || origin.request();
     assert_eq!(complete(&client, request()).await.1, Version::HTTP_2);
 
@@ -1164,7 +1169,7 @@ async fn timed_out_alternative_cannot_bypass_new_pins_on_pooled_origin() {
         }
     });
     let cache = AltSvcCache::default();
-    let client = client(tls, cache.clone());
+    let client = client_with_attempt_timeout(tls, cache.clone(), None);
     for _ in 0..2 {
         seed(
             &cache,
@@ -1291,7 +1296,7 @@ async fn alternative_target_is_reached_through_selected_proxy_route() {
     // Allow the working proxy's TLS handshake to finish under CI load while
     // testing route fallback independently of the default speculative deadline.
     let initial_client =
-        client_with_transport(tls.clone(), cache, Some(TEST_TIMEOUT / 2), transport);
+        client_with_transport(tls.clone(), cache, Some(LOCAL_ATTEMPT_TIMEOUT), transport);
     let request = origin.request();
     request.extensions().insert(ProxyRoutes::new([
         ProxyRoute::from(
@@ -2113,7 +2118,7 @@ async fn pooled_explicit_target_with_insecure_defaults_cannot_poison_discovery()
         let direct = origin.request();
         direct
             .extensions()
-            .insert(ConnectorTarget(alternative.address.into()));
+            .insert(ConnectorTarget::Authority(alternative.address.into()));
         direct.extensions().insert(TargetHttpVersion(version));
         assert_eq!(complete(&client, direct).await.1, version);
         assert_eq!(alternative.request_count(), 1);
@@ -2139,7 +2144,7 @@ async fn pooled_explicit_target_with_insecure_defaults_cannot_poison_discovery()
         let direct = origin.request();
         direct
             .extensions()
-            .insert(ConnectorTarget(alternative.address.into()));
+            .insert(ConnectorTarget::Authority(alternative.address.into()));
         direct.extensions().insert(TargetHttpVersion(version));
         assert_eq!(complete(&client, direct).await.1, version);
         assert_eq!(alternative.request_count(), 2);
@@ -2256,7 +2261,7 @@ async fn check_http3_connector_resumption(provider: Arc<dyn QuicClientConfigProv
                 .with_application_protocol(Protocol::HTTPS);
                 input
                     .extensions
-                    .insert(ConnectorTarget(server.address.into()));
+                    .insert(ConnectorTarget::Authority(server.address.into()));
                 if capture {
                     input.extensions.insert(TlsStoreServerCertChain(true));
                 }
@@ -2326,7 +2331,7 @@ async fn check_http3_config_cache_tracks_mutated_defaults(
             .with_application_protocol(Protocol::HTTPS);
             input
                 .extensions
-                .insert(ConnectorTarget(server.address.into()));
+                .insert(ConnectorTarget::Authority(server.address.into()));
             input
         };
         let connection = connector.serve(input()).await.unwrap().conn.connection;

@@ -6,8 +6,14 @@ use std::hash::{Hash, Hasher};
 use std::str::FromStr;
 use std::{cmp, fmt, str};
 
-use crate::header::name::HeaderName;
-use rama_utils::collections::smallvec::SmallVec;
+use crate::header::name::{CONTENT_LENGTH, HOST, HeaderName, TE};
+use crate::proto::ext::Protocol;
+#[cfg(test)]
+use rama_utils::bytes::is_ows;
+use rama_utils::{
+    bytes::{ends_with_ows, starts_with_ows},
+    collections::smallvec::SmallVec,
+};
 
 /// Represents an HTTP header field value.
 ///
@@ -26,6 +32,8 @@ use rama_utils::collections::smallvec::SmallVec;
 pub struct HeaderValue {
     inner: Bytes,
     is_sensitive: bool,
+    /// `inner` is static or an allocation of these bytes alone, never part of a larger buffer.
+    self_contained: bool,
 }
 
 /// A possible error when converting a `HeaderValue` from a string or byte
@@ -93,12 +101,13 @@ impl HeaderValue {
         HeaderValue {
             inner: Bytes::from_static(bytes),
             is_sensitive: false,
+            self_contained: true,
         }
     }
 
     /// Validate a static string without copying or allocating its bytes.
     pub fn try_from_static(src: &'static str) -> Result<Self, InvalidHeaderValue> {
-        Self::try_from_generic(src.as_bytes(), Bytes::from_static, is_valid_ascii)
+        Self::try_from_generic(src.as_bytes(), Bytes::from_static, is_valid_ascii, true)
     }
 
     /// Attempt to convert a string to a `HeaderValue`.
@@ -134,6 +143,7 @@ impl HeaderValue {
             src,
             |s| Bytes::copy_from_slice(s.as_bytes()),
             is_valid_ascii,
+            true,
         )
     }
 
@@ -180,7 +190,12 @@ impl HeaderValue {
     /// ```
     #[inline]
     pub fn from_bytes(src: &[u8]) -> Result<HeaderValue, InvalidHeaderValue> {
-        HeaderValue::try_from_generic(src, Bytes::copy_from_slice, is_valid_ascii_or_opaque_byte)
+        HeaderValue::try_from_generic(
+            src,
+            Bytes::copy_from_slice,
+            is_valid_ascii_or_opaque_byte,
+            true,
+        )
     }
 
     /// Attempt to convert a `Bytes` buffer to a `HeaderValue`.
@@ -237,6 +252,7 @@ impl HeaderValue {
             HeaderValue {
                 inner: src,
                 is_sensitive: false,
+                self_contained: false,
             }
         }
     }
@@ -278,17 +294,24 @@ impl HeaderValue {
         Some(HeaderValue {
             inner: Bytes::from(joined),
             is_sensitive: values.iter().any(|value| value.is_sensitive()),
+            self_contained: true,
         })
     }
 
     fn from_shared(src: Bytes) -> Result<HeaderValue, InvalidHeaderValue> {
-        HeaderValue::try_from_generic(src, std::convert::identity, is_valid_ascii_or_opaque_byte)
+        HeaderValue::try_from_generic(
+            src,
+            std::convert::identity,
+            is_valid_ascii_or_opaque_byte,
+            false,
+        )
     }
 
     fn try_from_generic<T: AsRef<[u8]>, F: FnOnce(T) -> Bytes, V: Fn(u8) -> bool>(
         src: T,
         into: F,
         is_valid: V,
+        self_contained: bool,
     ) -> Result<HeaderValue, InvalidHeaderValue> {
         // Avoid an early return so the loop vectorizes.
         let mut bad = false;
@@ -301,6 +324,7 @@ impl HeaderValue {
         Ok(HeaderValue {
             inner: into(src),
             is_sensitive: false,
+            self_contained,
         })
     }
 
@@ -391,6 +415,22 @@ impl HeaderValue {
     #[inline]
     pub fn has_outer_whitespace(&self) -> bool {
         has_outer_whitespace(self.as_bytes())
+    }
+
+    /// Whether the value is static or in an allocation of its own, so keeping it keeps
+    /// no larger buffer, such as the one it was parsed from, alive.
+    #[inline]
+    pub(crate) fn is_self_contained(&self) -> bool {
+        self.self_contained
+    }
+
+    /// The same value in an allocation of its own, keeping its sensitivity.
+    pub(crate) fn detached(&self) -> Self {
+        Self {
+            inner: Bytes::copy_from_slice(&self.inner),
+            is_sensitive: self.is_sensitive,
+            self_contained: true,
+        }
     }
 
     /// Mark that the header value represents sensitive information.
@@ -495,6 +535,59 @@ impl From<HeaderName> for HeaderValue {
         HeaderValue {
             inner: h.into_bytes(),
             is_sensitive: false,
+            self_contained: false,
+        }
+    }
+}
+
+/// Integers below this are served from [`SMALL_INTEGER_TEXT`].
+const SMALL_INTEGERS: usize = 10_000;
+
+/// The decimal text of `0..SMALL_INTEGERS`, left-aligned: lengths and counts
+/// this small are the common case and then need no allocation.
+static SMALL_INTEGER_TEXT: [[u8; 4]; SMALL_INTEGERS] = {
+    let mut table = [[0; 4]; SMALL_INTEGERS];
+    let mut n = 0;
+    while n < SMALL_INTEGERS {
+        let len = small_integer_len(n);
+        let mut rest = n;
+        let mut i = len;
+        while i > 0 {
+            i -= 1;
+            table[n][i] = b'0' + (rest % 10) as u8;
+            rest /= 10;
+        }
+        n += 1;
+    }
+    table
+};
+
+#[inline]
+const fn small_integer_len(n: usize) -> usize {
+    match n {
+        0..10 => 1,
+        10..100 => 2,
+        100..1000 => 3,
+        _ => 4,
+    }
+}
+
+/// The static text of `n`, if below [`SMALL_INTEGERS`].
+#[inline]
+fn small_integer_text(n: Option<usize>) -> Option<Bytes> {
+    let n = n.filter(|n| *n < SMALL_INTEGERS)?;
+    Some(Bytes::from_static(
+        &SMALL_INTEGER_TEXT[n][..small_integer_len(n)],
+    ))
+}
+
+impl From<Protocol> for HeaderValue {
+    #[inline]
+    fn from(protocol: Protocol) -> HeaderValue {
+        HeaderValue {
+            inner: protocol.into_bytes(),
+            is_sensitive: false,
+            self_contained: false,
         }
     }
 }
@@ -503,19 +596,26 @@ macro_rules! from_integers {
     ($($name:ident: $t:ident),*) => {$(
         impl From<$t> for HeaderValue {
             fn from(num: $t) -> HeaderValue {
-                // An exact copy is one allocation.
+                let inner = small_integer_text(usize::try_from(num).ok()).unwrap_or_else(|| {
+                    // An exact copy is one allocation.
+                    Bytes::copy_from_slice(::itoa::Buffer::new().format(num).as_bytes())
+                });
                 HeaderValue {
-                    inner: Bytes::copy_from_slice(::itoa::Buffer::new().format(num).as_bytes()),
+                    inner,
                     is_sensitive: false,
+                    self_contained: true,
                 }
             }
         }
 
         #[test]
         fn $name() {
-            let n: $t = 55;
-            let val = HeaderValue::from(n);
-            assert_eq!(val, &n.to_string());
+            for n in [0, 9, 10, 99, 100, 999, 1000, 9999, 10_000, 32_767] {
+                let n = <$t>::try_from(n).unwrap();
+                assert_eq!(HeaderValue::from(n), &n.to_string());
+            }
+            let n = <$t>::MIN;
+            assert_eq!(HeaderValue::from(n), &n.to_string());
 
             let n = <$t>::MAX;
             let val = HeaderValue::from(n);
@@ -641,7 +741,8 @@ impl TryFrom<String> for HeaderValue {
 
     #[inline]
     fn try_from(t: String) -> Result<Self, Self::Error> {
-        HeaderValue::try_from_generic(t, |s| s.into(), is_valid_ascii)
+        let exact = t.len() == t.capacity();
+        HeaderValue::try_from_generic(t, |s| s.into(), is_valid_ascii, exact)
     }
 }
 
@@ -650,7 +751,8 @@ impl TryFrom<Vec<u8>> for HeaderValue {
 
     #[inline]
     fn try_from(vec: Vec<u8>) -> Result<Self, Self::Error> {
-        HeaderValue::from_shared(vec.into())
+        let exact = vec.len() == vec.capacity();
+        HeaderValue::try_from_generic(vec, Bytes::from, is_valid_ascii_or_opaque_byte, exact)
     }
 }
 
@@ -682,9 +784,23 @@ pub fn is_valid_h2_h3_field_value(value: &[u8]) -> bool {
     !has_outer_whitespace(value) && memchr::memchr3(0, b'\r', b'\n', value).is_none()
 }
 
+/// Whether `value` starts or ends with SP or HTAB.
 #[inline]
-fn has_outer_whitespace(value: &[u8]) -> bool {
-    matches!(value.first(), Some(b' ' | b'\t')) || matches!(value.last(), Some(b' ' | b'\t'))
+pub(crate) fn has_outer_whitespace(value: &[u8]) -> bool {
+    starts_with_ows(value) || ends_with_ows(value)
+}
+
+/// Regular fields whose value an HTTP/2 or HTTP/3 endpoint checks itself:
+/// `content-length` against the DATA frames (RFC 9113 §8.1.1, RFC 9114 §4.1.2),
+/// `host` against `:authority` (RFC 9113 §8.3.1, RFC 9114 §4.3.1) and `te`, which may
+/// only be `trailers` (RFC 9113 §8.2.2, RFC 9114 §4.2).
+pub const H2_H3_VALIDATED_HEADERS: [&HeaderName; 3] = [&CONTENT_LENGTH, &HOST, &TE];
+
+/// Whether `name` is one of the [`H2_H3_VALIDATED_HEADERS`].
+#[inline]
+#[must_use]
+pub fn is_h2_h3_validated_header(name: &HeaderName) -> bool {
+    H2_H3_VALIDATED_HEADERS.contains(&name)
 }
 
 /// Visible ASCII (32-126) or horizontal tab.
@@ -1064,7 +1180,7 @@ fn h2_h3_value_constraints_cover_every_octet_and_position() {
                 let mut value = vec![b'a'; length];
                 value[position] = byte;
                 let forbidden = matches!(byte, 0 | b'\r' | b'\n')
-                    || ((position == 0 || position == length - 1) && matches!(byte, b' ' | b'\t'));
+                    || ((position == 0 || position == length - 1) && is_ows(byte));
                 assert_eq!(is_valid_h2_h3_field_value(&value), !forbidden);
                 if let Ok(typed) = HeaderValue::from_bytes(&value) {
                     assert_eq!(typed.has_outer_whitespace(), forbidden);

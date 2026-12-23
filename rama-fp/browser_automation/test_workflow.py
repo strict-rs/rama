@@ -73,7 +73,23 @@ class CookieOriginTests(unittest.TestCase):
         driver = Mock(current_url="about:blank")
         driver.get.side_effect = [TimeoutException(), None]
         driver.execute_script.side_effect = ["about:blank", "https://fp.example/consent"]
+        workflow.open_cookie_origin(driver, "https://fp.example/", timeout=0)
+        self.assertEqual(driver.get.call_count, 2)
+
+    def test_waits_for_document_commit_without_restarting_navigation(self):
+        driver = Mock()
+        driver.get.side_effect = TimeoutException()
+        driver.execute_script.side_effect = [
+            "about:blank", NoSuchWindowException(), "https://fp.example/consent"
+        ]
         workflow.open_cookie_origin(driver, "https://fp.example/")
+        driver.get.assert_called_once()
+
+    def test_permanently_blank_document_fails_after_two_navigations(self):
+        driver = Mock()
+        driver.execute_script.return_value = "about:blank"
+        with self.assertRaisesRegex(workflow.JourneyTimeout, "initial blank document"):
+            workflow.open_cookie_origin(driver, "https://fp.example/", timeout=0)
         self.assertEqual(driver.get.call_count, 2)
 
     def test_same_host_https_upgrade_can_set_cookies(self):
@@ -81,6 +97,17 @@ class CookieOriginTests(unittest.TestCase):
         driver.execute_script.return_value = "https://fp.example/consent"
         workflow.open_cookie_origin(driver, "http://fp.example/")
         driver.get.assert_called_once()
+
+    def test_storage_cookie_is_secure_only_on_tls_origins(self):
+        for scheme in ("http", "https"):
+            driver = Mock()
+            origin = f"{scheme}://fp.example/"
+            driver.execute_script.return_value = origin
+            driver.add_cookie.side_effect = RuntimeError("installed")
+            with self.assertRaisesRegex(RuntimeError, "installed"):
+                workflow.run_capture_flow(driver, origin, cookies={"rama-storage-auth": "fixture"})
+            cookie = driver.add_cookie.call_args.args[0]
+            self.assertEqual(cookie.get("secure", False), scheme == "https")
 
     def test_foreign_document_is_rejected(self):
         driver = Mock()

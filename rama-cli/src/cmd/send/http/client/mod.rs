@@ -13,7 +13,7 @@ use rama::{
         layer::{
             follow_redirect::{
                 FollowRedirectLayer,
-                policy::{FilterCredentials, Limited, PolicyExt},
+                policy::{Action, Attempt, FilterCredentials, Limited, Policy, PolicyExt},
             },
             har::{layer::HARExportLayer, recorder::FileRecorder},
             required_header::AddRequiredRequestHeadersLayer,
@@ -76,7 +76,8 @@ mod logger_headers_res;
 mod logger_l4;
 mod logger_tls;
 
-mod curl_writer;
+mod request_writer;
+pub(super) use request_writer::export_har;
 mod writer;
 
 pub(super) async fn new(
@@ -158,7 +159,7 @@ where
     });
     let har_layer = har_recorder.clone().map(|recorder| {
         let layer = HARExportLayer::new(recorder, true);
-        if cfg.har_preserve_sensitive {
+        if cfg.file.preserve_sensitive {
             layer.with_preserve_sensitive()
         } else {
             layer
@@ -195,7 +196,7 @@ where
         // tips this stack over rustc's query depth limit, and one skipped fork per process is
         // nothing to a one-shot CLI request.
         FollowRedirectLayer::with_policy(
-            Limited::new(redirect_limit(cfg)).and::<_, Body, OpaqueError>(
+            RequestRedirects(Limited::new(redirect_limit(cfg))).and::<_, Body, OpaqueError>(
                 FilterCredentials::new()
                     .with_block_cross_origin(!cfg.location_trusted)
                     .with_remove_blocklisted(!cfg.location_trusted),
@@ -218,11 +219,23 @@ where
         ProxyRoutesLayer::new(),
         AddRequiredRequestHeadersLayer::default(),
         HijackLayer::new(
-            cfg.curl,
-            curl_writer::CurlWriter {
+            cfg.curl || cfg.file.http_file,
+            request_writer::RequestWriter {
                 writer,
-                proxy_tunnel: cfg.proxy_tunnel,
-                forward_proxy_auth: !cfg.no_proxy_forward_auth,
+                format: if cfg.file.http_file {
+                    request_writer::Export::HttpFile {
+                        sensitive: cfg.file.preserve_sensitive,
+                        sidecars: cfg
+                            .output
+                            .clone()
+                            .filter(|_| cfg.file.http_write_body_files),
+                    }
+                } else {
+                    request_writer::Export::Curl {
+                        proxy_tunnel: cfg.proxy_tunnel,
+                        forward_proxy_auth: !cfg.no_proxy_forward_auth,
+                    }
+                },
             },
         ),
         MapErrLayer::into_box_error(),
@@ -233,6 +246,19 @@ where
     );
 
     Ok(client_builder.into_layer(inner_client).boxed())
+}
+
+#[derive(Debug, Clone)]
+struct RequestRedirects(Limited);
+impl<E> Policy<Body, E> for RequestRedirects {
+    fn on_request(&mut self, req: &mut Request) {
+        if req.extensions().contains::<super::file::NoRedirect>() {
+            self.0 = Limited::new(0)
+        }
+    }
+    fn redirect(&mut self, attempt: &Attempt<'_>) -> Result<Action, E> {
+        Policy::<Body, E>::redirect(&mut self.0, attempt)
+    }
 }
 
 fn redirect_limit(cfg: &SendCommand) -> usize {
@@ -262,8 +288,11 @@ fn uses_quic(cfg: &SendCommand, uri: &Uri) -> bool {
         .is_some_and(|scheme| scheme.is_http() || (cfg.http_3 && scheme.is_ws()));
     // Honor an older TLS ceiling without making an ordinary HTTP request fail
     // merely because the client also supports HTTP/3.
-    network_http
-        && !cfg.http_09
+    network_http && network_quic_enabled(cfg)
+}
+
+fn network_quic_enabled(cfg: &SendCommand) -> bool {
+    !cfg.http_09
         && !cfg.http_10
         && !cfg.http_11
         && !cfg.http_2
@@ -363,8 +392,11 @@ async fn new_inner_client(
         }
     };
 
-    let uri = parse_user_uri(&cfg.req.uri)?;
-    let quic = uses_quic(cfg, &uri);
+    let quic = if cfg.req.replay.is_some() {
+        network_quic_enabled(cfg)
+    } else {
+        uses_quic(cfg, &parse_user_uri(&cfg.req.uri)?)
+    };
     let compiler = captured
         .then(|| QuicProfileCompiler::new(tls_config.clone(), Arc::new(BoringTlsProvider::new())));
     // Erase the deep transport futures before adding diagnostics and timeouts.
@@ -506,14 +538,6 @@ mod tests {
         },
         service::service_fn,
         tcp::server::TcpListener,
-        tls::{
-            CipherSuite, CompressionAlgorithm, ProtocolVersion,
-            client::{ClientHello, ClientHelloExtension},
-        },
-        ua::profile::{
-            format::input::UserAgentProfileInput,
-            model::http::{Http1Settings, Http2Settings},
-        },
     };
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
@@ -576,34 +600,6 @@ mod tests {
     }
 
     const CUSTOM_PROFILE_USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/987.0.0.0 Safari/537.36";
-    const CUSTOM_PROFILE_FIRST: &str = "rama-file-profile-first-6f87c9e2";
-    const CUSTOM_PROFILE_LAST: &str = "rama-file-profile-last-b31d04aa";
-
-    fn minimal_custom_emulation_profile_json() -> Vec<u8> {
-        let mut profile = UserAgentProfileInput::new(CUSTOM_PROFILE_USER_AGENT);
-        profile.h1_settings = Some(Http1Settings {
-            title_case_headers: false,
-        });
-        profile.h2_settings = Some(Http2Settings::default());
-        profile.tls_client_hello = Some(ClientHello::new(
-            ProtocolVersion::TLSv1_2,
-            vec![CipherSuite::from(0x1301)],
-            vec![CompressionAlgorithm::from(0)],
-            vec![ClientHelloExtension::SupportedVersions(vec![
-                ProtocolVersion::TLSv1_3,
-            ])],
-        ));
-        let headers: rama::http::HeaderMap = serde_json::from_value(serde_json::json!([
-            ["x-rama-profile-first", CUSTOM_PROFILE_FIRST],
-            ["user-agent", CUSTOM_PROFILE_USER_AGENT],
-            ["x-rama-profile-last", CUSTOM_PROFILE_LAST]
-        ]))
-        .unwrap();
-        profile.h1_headers_navigate = Some(headers.clone());
-        profile.h2_headers_navigate = Some(headers);
-        serde_json::to_vec(&[profile]).unwrap()
-    }
-
     #[test]
     fn emulate_accepts_a_bare_flag_or_an_equals_separated_json_path() {
         let embedded = send_cfg(&["--emulate", "http://example.test"]);
@@ -639,7 +635,7 @@ mod tests {
     async fn custom_emulation_database_loads_from_a_temporary_json_file() {
         let directory = rama::utils::fs::tempdir().unwrap();
         let path = directory.path().join("profiles.json");
-        tokio::fs::write(&path, minimal_custom_emulation_profile_json())
+        tokio::fs::write(&path, captured::captured_archive())
             .await
             .unwrap();
 
@@ -652,12 +648,11 @@ mod tests {
             .next()
             .unwrap();
         assert!(profile.captured.is_some());
-        let capabilities = profile.capabilities();
-        assert!(capabilities.h1 && capabilities.h2 && capabilities.tls_tcp);
+        assert!(profile.capabilities().h1);
     }
 
     #[tokio::test]
-    async fn custom_emulation_database_rejects_invalid_files_and_keeps_partial_profiles() {
+    async fn custom_emulation_database_rejects_files_that_are_no_profile_archive() {
         let directory = rama::utils::fs::tempdir().unwrap();
 
         let missing = directory.path().join("missing.json");
@@ -671,37 +666,13 @@ mod tests {
             "{error}"
         );
 
-        let invalid = directory.path().join("invalid.json");
-        tokio::fs::write(&invalid, b"not json").await.unwrap();
-        let error = load_emulation_database(&EmulationProfiles::File(invalid))
-            .await
-            .unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("deserialize bounded profile rows"),
-            "{error}"
-        );
-
-        let empty = directory.path().join("empty.json");
-        tokio::fs::write(&empty, b"[]").await.unwrap();
-        let error = load_emulation_database(&EmulationProfiles::File(empty))
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("database is empty"), "{error}");
-
-        let incomplete = directory.path().join("incomplete.json");
-        let mut profile: serde_json::Value =
-            serde_json::from_slice(&minimal_custom_emulation_profile_json()).unwrap();
-        profile[0]["h2_settings"] = serde_json::Value::Null;
-        tokio::fs::write(&incomplete, serde_json::to_vec(&profile).unwrap())
-            .await
-            .unwrap();
-        let database = load_emulation_database(&EmulationProfiles::File(incomplete))
-            .await
-            .unwrap();
-        let capabilities = database.iter().next().unwrap().capabilities();
-        assert!(capabilities.h1 && capabilities.h2);
+        for (name, content) in [("invalid.json", &b"not json"[..]), ("rows.json", b"[]")] {
+            let path = directory.path().join(name);
+            tokio::fs::write(&path, content).await.unwrap();
+            load_emulation_database(&EmulationProfiles::File(path))
+                .await
+                .unwrap_err();
+        }
     }
 
     /// Serve `handler` on an ephemeral loopback port and return its address.
@@ -797,7 +768,7 @@ mod tests {
                     .status(StatusCode::FOUND)
                     .header(
                         LOCATION,
-                        format!("http://redirect.example:{}/final", target.port),
+                        format!("http://redirect.example:{}/final", target.port()),
                     )
                     .body(Body::empty())
                     .unwrap(),
@@ -812,7 +783,7 @@ mod tests {
             "--user",
             "someone:secret",
             "--resolve",
-            &format!("*:{}:127.0.0.1", target.port),
+            &format!("*:{}:127.0.0.1", target.port()),
             "--max-time",
             "10",
             "--output",
@@ -1431,12 +1402,12 @@ mod tests {
         });
         let system = SystemProxyConfig::default()
             .with_pac_uri("https://config.example/proxy.pac".parse().unwrap());
-        let uri = format!("http://origin.example:{}/direct", origin.port);
+        let uri = format!("http://origin.example:{}/direct", origin.port());
         let (_out_dir, out_path) = output_dir();
         let cfg = send_cfg(&[
             "--location",
             "--resolve",
-            &format!("origin.example:{}:127.0.0.1", origin.port),
+            &format!("origin.example:{}:127.0.0.1", origin.port()),
             "--output",
             &out_path,
             &uri,
@@ -1824,7 +1795,7 @@ mod tests {
                 output_path.display().to_string(),
             ];
             if preserve_sensitive {
-                args.push("--har-preserve-sensitive".to_owned());
+                args.push("--preserve-sensitive".to_owned());
             }
             args.push("http://origin.example/start".to_owned());
             let args = args.iter().map(String::as_str).collect::<Vec<_>>();

@@ -155,7 +155,7 @@ where
             .context_debug_field("protocol", proxy.protocol.clone()));
         }
 
-        let target = input.connector_target().ok_or_else(|| {
+        let target = input.connector_authority().ok_or_else(|| {
             ConnectionError::local(
                 BoxError::from_static_str("http proxy connector: destination missing from input"),
                 ConnectionErrorKind::InvalidInput,
@@ -227,8 +227,8 @@ where
         tunnel.set_extensions(tunnel_extensions);
 
         tracing::trace!(
-            server.address = %proxy.address.host,
-            server.port = proxy.address.port,
+            server.address = %proxy.address.host(),
+            server.port = proxy.address.port(),
             "http proxy connector: tunnel established",
         );
 
@@ -980,7 +980,7 @@ mod tests {
             input.extensions.insert(PlaintextHttpProxyMode::Forward);
             input
                 .extensions
-                .insert(ConnectorTarget(destination.parse().unwrap()));
+                .insert(ConnectorTarget::Authority(destination.parse().unwrap()));
             assert!(forwarding_proxy(&input).is_none());
             assert!(HttpTunnelRoute::new().is_proxied(&input));
 
@@ -1474,7 +1474,7 @@ mod tests {
                 .extensions
                 .get_ref::<ProxyRoute>()
                 .and_then(ProxyRoute::proxy_address)
-                .map(|proxy| proxy.address.clone()),
+                .and_then(|proxy| proxy.address.socket_address()),
             Some(live_addr.into()),
         );
         drop(established.conn);

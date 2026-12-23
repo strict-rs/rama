@@ -72,6 +72,17 @@ impl HaProxyLayer<protocol::Udp> {
 
 impl<P> HaProxyLayer<P> {
     rama_utils::macros::generate_set_and_with! {
+        /// Use the original client and public listener addresses for this
+        /// PROXY v2 connection. Capture both from the trusted accepted socket
+        /// before dialing the private peer. Do not reuse the configured layer
+        /// across clients. Downgrading to v1 discards the override.
+        pub fn original_addresses(mut self, client: SocketAddress, listener: SocketAddress) -> Self {
+            self.version.original_addresses = Some((client, listener));
+            self
+        }
+    }
+
+    rama_utils::macros::generate_set_and_with! {
         /// Attach a raw bytes payload to the PROXY v2 header, written
         /// verbatim after the address block.
         ///
@@ -322,12 +333,12 @@ where
             ConnectionError::local(error, ConnectionErrorKind::Internal)
                 .context("PROXY client (v1): read peer address")
         })?;
-        let addresses = match (src.ip_addr, peer_addr.ip_addr) {
+        let addresses = match (src.ip_addr(), peer_addr.ip_addr()) {
             (IpAddr::V4(src_ip), IpAddr::V4(dst_ip)) => {
-                v1::Addresses::new_tcp4(src_ip, dst_ip, src.port, peer_addr.port)
+                v1::Addresses::new_tcp4(src_ip, dst_ip, src.port(), peer_addr.port())
             }
             (IpAddr::V6(src_ip), IpAddr::V6(dst_ip)) => {
-                v1::Addresses::new_tcp6(src_ip, dst_ip, src.port, peer_addr.port)
+                v1::Addresses::new_tcp6(src_ip, dst_ip, src.port(), peer_addr.port())
             }
             (_, _) => {
                 return Err(ConnectionError::local(
@@ -362,29 +373,31 @@ where
     async fn serve(&self, input: Input) -> Result<Self::Output, Self::Error> {
         let EstablishedClientConnection { input, mut conn } = self.inner.connect(input).await?;
 
-        let src = {
-            proxy_source(&input, &conn).ok_or_else(|| {
+        let (src, peer_addr) = if let Some(pair) = self.version.original_addresses {
+            pair
+        } else {
+            let src = proxy_source(&input, &conn).ok_or_else(|| {
                 ConnectionError::local(
                     BoxError::from_static_str("PROXY client (v2): missing src socket address"),
                     ConnectionErrorKind::InvalidInput,
                 )
-            })?
+            })?;
+            let peer = conn.peer_addr().map_err(|error| {
+                ConnectionError::local(error, ConnectionErrorKind::Internal)
+                    .context("PROXY client (v2): read peer address")
+            })?;
+            (src, peer)
         };
-
-        let peer_addr = conn.peer_addr().map_err(|error| {
-            ConnectionError::local(error, ConnectionErrorKind::Internal)
-                .context("PROXY client (v2): read peer address")
-        })?;
-        let builder = match (src.ip_addr, peer_addr.ip_addr) {
+        let builder = match (src.ip_addr(), peer_addr.ip_addr()) {
             (IpAddr::V4(src_ip), IpAddr::V4(dst_ip)) => v2::Builder::with_addresses(
                 v2::Version::Two | v2::Command::Proxy,
                 P::v2_protocol(),
-                v2::IPv4::new(src_ip, dst_ip, src.port, peer_addr.port),
+                v2::IPv4::new(src_ip, dst_ip, src.port(), peer_addr.port()),
             ),
             (IpAddr::V6(src_ip), IpAddr::V6(dst_ip)) => v2::Builder::with_addresses(
                 v2::Version::Two | v2::Command::Proxy,
                 P::v2_protocol(),
-                v2::IPv6::new(src_ip, dst_ip, src.port, peer_addr.port),
+                v2::IPv6::new(src_ip, dst_ip, src.port(), peer_addr.port()),
             ),
             (_, _) => {
                 return Err(ConnectionError::local(
@@ -479,6 +492,7 @@ pub mod version {
     ///
     /// See [`crate::protocol`] for more information.
     pub struct Two {
+        pub(crate) original_addresses: Option<(SocketAddress, SocketAddress)>,
         pub(crate) payload: Option<Bytes>,
         pub(crate) tlvs: Vec<(crate::protocol::v2::Type, Bytes)>,
         pub(crate) crc32c: bool,
@@ -529,7 +543,7 @@ mod tests {
         service::service_fn,
     };
     use rama_net::{
-        address::SocketAddress,
+        address::{SocketAddress, SocketAddressV6},
         forwarded::{ForwardedElement, ForwardedSide, NodeId},
     };
     use std::{convert::Infallible, pin::Pin};
@@ -604,6 +618,16 @@ mod tests {
     #[tokio::test]
     async fn test_v1_tcp() {
         for (expected_line, ext, target_addr) in [
+            (
+                "PROXY TCP6 fe80::1 fe80::2 80 443\r\n",
+                {
+                    let ext = Extensions::new();
+                    let scoped = SocketAddressV6::new("fe80::1".parse().unwrap(), 80, 7, 3);
+                    ext.insert(SocketInfo::new(None, scoped.into()));
+                    ext
+                },
+                "[fe80::2%4]:443",
+            ),
             (
                 "PROXY TCP4 127.0.1.2 192.168.1.101 80 443\r\n",
                 {
@@ -731,7 +755,8 @@ mod tests {
             let source: SocketAddress = client.parse().unwrap();
             let expected = format!(
                 "PROXY TCP4 {} 192.168.1.101 {} 443\r\n",
-                source.ip_addr, source.port
+                source.ip_addr(),
+                source.port()
             );
             let conn_extensions = Extensions::new();
             if let Some(on_conn) = on_conn {
@@ -1040,9 +1065,13 @@ mod tests {
                 let ext = Extensions::new();
                 ext.insert(SocketInfo::new(
                     None,
-                    "[1234:5678:90ab:cdef:fedc:ba09:8765:4321]:80"
-                        .parse()
-                        .unwrap(),
+                    SocketAddressV6::new(
+                        "1234:5678:90ab:cdef:fedc:ba09:8765:4321".parse().unwrap(),
+                        80,
+                        7,
+                        3,
+                    )
+                    .into(),
                 ));
                 ext
             },
@@ -1060,9 +1089,13 @@ mod tests {
                     Ok::<_, Infallible>(EstablishedClientConnection {
                         input,
                         conn: SocketConnection {
-                            socket: "[4321:8765:ba09:fedc:cdef:90ab:5678:1234]:443"
-                                .parse()
-                                .unwrap(),
+                            socket: SocketAddressV6::new(
+                                "4321:8765:ba09:fedc:cdef:90ab:5678:1234".parse().unwrap(),
+                                443,
+                                8,
+                                4,
+                            )
+                            .into(),
                             extensions: Extensions::new(),
                             conn: Builder::new()
                                 .write(&[

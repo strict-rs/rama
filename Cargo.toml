@@ -14,6 +14,15 @@ keywords = { workspace = true }
 categories = { workspace = true }
 authors = { workspace = true }
 rust-version = { workspace = true }
+exclude = [
+    "/docs/**",
+    "!/docs/index.html",
+    "/ffi/**",
+    "/rama-fp/**",
+    "/.github/**",
+    "/scripts/**",
+    "/Package.swift",
+]
 
 [package.metadata.docs.rs]
 all-features = true
@@ -85,7 +94,7 @@ members = [
 resolver = "3"
 
 [workspace.package]
-version = "0.5.1"
+version = "0.6.0"
 license = "MIT OR Apache-2.0"
 edition = "2024"
 repository = "https://github.com/strict-rs/rama"
@@ -100,8 +109,6 @@ categories = [
 ]
 authors = ["Glen De Cauwsemaecker <glen@plabayo.tech>"]
 rust-version = "1.100.1"
-publish = false
-readme = "README.md"
 
 [workspace.dependencies]
 ahash = "0.8"
@@ -128,18 +135,18 @@ compression-core = "0.4"
 const_format = "0.2"
 core-foundation = "0.10"
 csv = "1.4"
-dial9 = { version = "0.5.11", default-features = false, features = ["tokio"] }
+dial9 = { version = "0.5.12", default-features = false, features = ["tokio"] }
 dial9-trace-format = "0.5.7"
 divan = "0.1"
 fastbloom = { version = "0.17", default-features = false }
-fearless_simd = "1.3"
+fearless_simd = "1.4"
 flate2 = "1.1"
 flume = "0.12"
 fnv = "1.0"
 futures = { version = "0.3", default-features = false }
 futures-channel = "0.3"
 futures-core = { version = "0.3", default-features = false }
-h2-support = { path = "rama-http-core/tests/h2-support", version = "0.1.0" }
+h2-support = { path = "rama-http-core/tests/h2-support" }
 hickory-resolver = { version = "0.26.4", default-features = false, features = ["tokio", "system-config", "serde"] }
 hmac = "0.13"
 honggfuzz = "0.5"
@@ -163,18 +170,18 @@ md5 = "0.8"
 memchr = { version = "2.8", default-features = false }
 memmap2 = "0.9"
 metrique-writer-core = { version = "0.1.23", default-features = false }
-mimalloc = { version = "0.1.52", default-features = false }
+mimalloc = { version = "3.7.3", default-features = false }
 mime = "0.3.18"
 mime_guess = { version = "2", default-features = false }
 moka = "0.12"
 ndk-context = "0.1"
 nom = "8.0.0"
-openssl = { version = "0.10.82", features = ["vendored"] }
+openssl = { version = "0.10.83", features = ["vendored"] }
 opentelemetry = { version = "0.33", default-features = false, features = ["trace", "internal-logs"] }
 opentelemetry-semantic-conventions = { version = "0.33", features = ["semconv_experimental"] }
 opentelemetry_sdk = { version = "0.33", default-features = false, features = ["trace", "rt-tokio"] }
 parking_lot = "0.13"
-paste-test-suite = { version = "0", path = "rama-macros/tests/macros" }
+paste-test-suite = { path = "rama-macros/tests/macros" }
 percent-encoding = { version = "2.3", default-features = false }
 pin-project-lite = "0.2"
 postcard = { version = "1.2", default-features = false, features = ["alloc"] }
@@ -186,59 +193,59 @@ prost-build = "0.14.6"
 prost-types = "0.14.6"
 protoc-bin-vendored = "3.3.0"
 psl = "2"
-quick-xml = "0.42"
+quick-xml = "0.43"
 quickcheck = "1.1"
 quickcheck_macros = "1.2"
 quote = "1.0"
 radix_trie = "0.3"
-rama = { version = "0.5.1", path = ".", default-features = false }
+rama = { version = "0.6.0", registry = "cargo-upgrade", path = ".", default-features = false }
 rama-boring = { version = "0.9.0", default-features = false }
 rama-boring-sys = { version = "0.9.0", default-features = false }
 rama-boring-tokio = { version = "0.9.0", default-features = false }
-rama-core = { version = "0.5.1", path = "rama-core", default-features = false }
-rama-crypto = { version = "0.5.1", path = "rama-crypto", default-features = false }
-rama-dns = { version = "0.5.1", path = "rama-dns", default-features = false }
-rama-dns-native-tests = { path = "rama-dns/tests/native", version = "0.0.0" }
-rama-error = { version = "0.5.1", path = "rama-error", default-features = false }
-rama-fastcgi = { version = "0.5.1", path = "rama-fastcgi", default-features = false }
-rama-grpc = { version = "0.5.1", path = "rama-grpc", default-features = false }
-rama-grpc-build = { version = "0.5.1", path = "rama-grpc-build", default-features = false }
-rama-grpc-macros = { version = "0.5.1", path = "rama-grpc-macros", default-features = false }
-rama-haproxy = { version = "0.5.1", path = "rama-haproxy", default-features = false }
-rama-http = { version = "0.5.1", path = "rama-http", default-features = false }
-rama-http-backend = { version = "0.5.1", path = "rama-http-backend", default-features = false }
-rama-http-core = { version = "0.5.1", path = "rama-http-core", default-features = false }
-rama-http-headers = { version = "0.5.1", path = "rama-http-headers", default-features = false }
-rama-http-hyperium = { version = "0.5.1", path = "rama-http-hyperium", default-features = false }
-rama-http-macros = { version = "0.5.1", path = "rama-http-macros", default-features = false }
-rama-http-types = { version = "0.5.1", path = "rama-http-types", default-features = false }
-rama-icap = { version = "0.5.1", path = "rama-icap", default-features = false }
-rama-inspect = { version = "0.5.1", path = "rama-inspect", default-features = false }
-rama-js = { version = "0.5.1", path = "rama-js", default-features = false }
-rama-json = { version = "0.5.1", path = "rama-json", default-features = false }
-rama-macros = { version = "0.5.1", path = "rama-macros", default-features = false }
-rama-masque = { version = "0.5.1", path = "rama-masque", default-features = false }
-rama-net = { version = "0.5.1", path = "rama-net", default-features = false }
-rama-net-apple-networkextension = { version = "0.5.1", path = "rama-net-apple-networkextension", default-features = false }
-rama-net-apple-xpc = { version = "0.5.1", path = "rama-net-apple-xpc", default-features = false }
-rama-pac = { version = "0.5.1", path = "rama-pac", default-features = false }
-rama-proxy = { version = "0.5.1", path = "rama-proxy", default-features = false }
-rama-quic = { version = "0.5.1", path = "rama-quic", default-features = false }
-rama-quic-proto = { version = "0.5.1", path = "rama-quic-proto", default-features = false }
-rama-socks5 = { version = "0.5.1", path = "rama-socks5", default-features = false }
-rama-tcp = { version = "0.5.1", path = "rama-tcp", default-features = false }
-rama-tls = { version = "0.5.1", path = "rama-tls", default-features = false }
-rama-tls-acme = { version = "0.5.1", path = "rama-tls-acme", default-features = false }
-rama-tls-boring = { version = "0.5.1", path = "rama-tls-boring", default-features = false }
-rama-tls-rustls = { version = "0.5.1", path = "rama-tls-rustls", default-features = false }
-rama-tower = { version = "0.5.1", path = "rama-tower", default-features = false }
-rama-ttrpc = { version = "0.5.1", path = "rama-ttrpc", default-features = false }
-rama-ttrpc-build = { version = "0.5.1", path = "rama-ttrpc-build", default-features = false }
-rama-ua = { version = "0.5.1", path = "rama-ua", default-features = false }
-rama-udp = { version = "0.5.1", path = "rama-udp", default-features = false }
-rama-unix = { version = "0.5.1", path = "rama-unix", default-features = false }
-rama-utils = { version = "0.5.1", path = "rama-utils", default-features = false }
-rama-ws = { version = "0.5.1", path = "rama-ws", default-features = false }
+rama-core = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-core", default-features = false }
+rama-crypto = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-crypto", default-features = false }
+rama-dns = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-dns", default-features = false }
+rama-dns-native-tests = { path = "rama-dns/tests/native" }
+rama-error = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-error", default-features = false }
+rama-fastcgi = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-fastcgi", default-features = false }
+rama-grpc = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-grpc", default-features = false }
+rama-grpc-build = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-grpc-build", default-features = false }
+rama-grpc-macros = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-grpc-macros", default-features = false }
+rama-haproxy = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-haproxy", default-features = false }
+rama-http = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-http", default-features = false }
+rama-http-backend = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-http-backend", default-features = false }
+rama-http-core = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-http-core", default-features = false }
+rama-http-headers = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-http-headers", default-features = false }
+rama-http-hyperium = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-http-hyperium", default-features = false }
+rama-http-macros = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-http-macros", default-features = false }
+rama-http-types = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-http-types", default-features = false }
+rama-icap = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-icap", default-features = false }
+rama-inspect = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-inspect", default-features = false }
+rama-js = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-js", default-features = false }
+rama-json = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-json", default-features = false }
+rama-macros = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-macros", default-features = false }
+rama-masque = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-masque", default-features = false }
+rama-net = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-net", default-features = false }
+rama-net-apple-networkextension = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-net-apple-networkextension", default-features = false }
+rama-net-apple-xpc = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-net-apple-xpc", default-features = false }
+rama-pac = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-pac", default-features = false }
+rama-proxy = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-proxy", default-features = false }
+rama-quic = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-quic", default-features = false }
+rama-quic-proto = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-quic-proto", default-features = false }
+rama-socks5 = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-socks5", default-features = false }
+rama-tcp = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-tcp", default-features = false }
+rama-tls = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-tls", default-features = false }
+rama-tls-acme = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-tls-acme", default-features = false }
+rama-tls-boring = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-tls-boring", default-features = false }
+rama-tls-rustls = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-tls-rustls", default-features = false }
+rama-tower = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-tower", default-features = false }
+rama-ttrpc = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-ttrpc", default-features = false }
+rama-ttrpc-build = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-ttrpc-build", default-features = false }
+rama-ua = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-ua", default-features = false }
+rama-udp = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-udp", default-features = false }
+rama-unix = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-unix", default-features = false }
+rama-utils = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-utils", default-features = false }
+rama-ws = { version = "0.6.0", registry = "cargo-upgrade", path = "rama-ws", default-features = false }
 rand = "0.10"
 rand_pcg = "0.10"
 ratatui = { version = "0.30", default-features = false, features = ["crossterm", "layout-cache", "macros", "underline-color"] }
@@ -246,8 +253,8 @@ rawzip = { version = "0.5" }
 rcgen = { version = "0.14", default-features = false, features = ["pem", "x509-parser"] }
 regex = { version = "1.13", default-features = false }
 regex-automata = { version = "0.4.19", default-features = false, features = ["hybrid", "meta", "perf", "std"] }
-renamed-rama = { package = "rama", path = ".", default-features = false, version = "0.5.1" }
-renamed-rama-core = { package = "rama-core", path = "rama-core", version = "0.5.1" }
+renamed-rama = { package = "rama", path = ".", default-features = false }
+renamed-rama-core = { package = "rama-core", path = "rama-core" }
 rustc-hash = "2"
 rustls = { version = "0.23.49", default-features = false, features = ["logging", "std", "tls12"] }
 rustls-openssl = { version = "0.4.2", features = ["vendored"] }
@@ -258,7 +265,7 @@ ryu = "1"
 schannel = "0.1"
 security-framework = "3"
 serde = { version = "1.0", default-features = false, features = ["alloc"] }
-serde_html_form = "0.4"
+serde_html_form = "0.4.2"
 serde_json = "1.0"
 serde_test = "1"
 sha1 = "0.11"
@@ -274,7 +281,7 @@ syn = "3.0"
 sync_wrapper = "1.0"
 terminal-prompt = "0.2"
 time = "0.3.55"
-tokio = "1.54.2"
+tokio = "1.55.0"
 tokio-postgres = "0.7"
 tokio-rustls = { version = "0.26", default-features = false, features = ["logging", "tls12"] }
 tokio-stream = "0.1"
@@ -292,11 +299,12 @@ tracing-tree = "0.4"
 trybuild = "1.0"
 tui-logger = { version = "0.18", features = ["tracing-support"] }
 turmoil = "0.7"
+typeid = "1"
 unicode-normalization = "0.1"
 uuid = "1.29"
 venndb = "0.7"
 want = "0.3.2"
-wasmtime = { version = "51.0.1", default-features = false }
+wasmtime = { version = "52.0.1", default-features = false }
 webpki-root-certs = "1.0"
 webpki-roots = "1.0.12"
 wildcard = "0.3"
@@ -306,7 +314,7 @@ x509-ocsp-der = { package = "der", version = "0.7" }
 x509-parser = { version = "0.18", default-features = false }
 yasna = { version = "0.6", default-features = false }
 zeroize = { version = "1", default-features = false, features = ["alloc"] }
-zstd = "0.14.5"
+zstd = "0.14.6"
 
 [workspace.lints.rust]
 unreachable_pub = "deny"
@@ -521,7 +529,7 @@ mmap = ["std", "rama-net?/mmap"]
 dns = ["std", "net", "dep:rama-dns", "rama-socks5?/dns", "rama-tls?/dns"]
 dns-hickory = ["dns", "rama-dns/hickory"]
 tcp = ["std", "net", "dep:rama-tcp"]
-udp = ["std", "net", "dep:rama-udp"]
+udp = ["std", "net", "dep:rama-udp", "rama-haproxy?/udp"]
 # QUIC v1 transport over `udp`, with backend-neutral TLS types. Select a built-in
 # TLS/crypto backend explicitly, or supply an external provider.
 quic = [
@@ -538,6 +546,7 @@ ws = ["std", "dep:rama-ws", "http"]
 masque = ["std", "http", "udp", "dns", "dep:rama-masque"]
 js = ["std", "dep:rama-js"]
 js-disk-cache = ["js", "rama-js/disk-cache", "rama-pac?/js-disk-cache"]
+js-cranelift = ["js", "rama-js/cranelift", "rama-pac?/js-cranelift"]
 js-interpreter = ["js", "rama-js/interpreter", "rama-pac?/js-interpreter"]
 pac = ["js", "dns", "http", "dep:rama-pac", "rama-pac/http"]
 acme = ["crypto", "dep:rama-tls-acme", "aws-lc"]
@@ -650,7 +659,7 @@ base64 = { workspace = true, optional = true, default-features = true }
 bytes = { workspace = true, features = ["std"], optional = true }
 pin-project-lite = { workspace = true, optional = true }
 rama-core = { workspace = true }
-rama-crypto = { workspace = true, optional = true }
+rama-crypto = { workspace = true, optional = true, features = ["pki"] }
 rama-dns = { workspace = true, optional = true }
 rama-fastcgi = { workspace = true, optional = true }
 rama-grpc = { workspace = true, optional = true, features = [
@@ -767,6 +776,11 @@ codegen-units = 1
 incremental = false
 
 [[bench]]
+name = "socket_address"
+harness = false
+required-features = ["net", "std", "udp"]
+
+[[bench]]
 name = "dial9"
 harness = false
 required-features = ["http", "net"]
@@ -845,6 +859,11 @@ required-features = ["http-full"]
 harness = false
 
 [[bench]]
+name = "ws_echo"
+required-features = ["ws"]
+harness = false
+
+[[bench]]
 name = "ws_write"
 required-features = ["http-full"]
 harness = false
@@ -920,6 +939,11 @@ required-features = ["net"]
 harness = false
 
 [[bench]]
+name = "ingress_proxy"
+harness = false
+required-features = ["quic", "haproxy", "rustls-openssl"]
+
+[[bench]]
 name = "io_forward"
 required-features = ["net"]
 harness = false
@@ -951,6 +975,11 @@ harness = false
 
 [[bench]]
 name = "h2"
+required-features = ["http-full"]
+harness = false
+
+[[bench]]
+name = "h2_header_block"
 required-features = ["http-full"]
 harness = false
 

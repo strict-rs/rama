@@ -1,7 +1,6 @@
-use crate::client::resolver::ServiceBindingRecord;
 use std::{
     fmt,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, ToSocketAddrs as _},
+    net::{IpAddr, Ipv4Addr, SocketAddr, ToSocketAddrs},
     sync::Arc,
     time::Duration,
 };
@@ -11,7 +10,7 @@ use rama_core::{
     futures::{Stream, StreamExt as _, async_stream::stream_fn, stream},
     telemetry::tracing,
 };
-use rama_net::address::Domain;
+use rama_net::address::{Domain, Ipv6AddrWithOptZone};
 use rama_utils::macros::{error::static_str_error, generate_set_and_with};
 
 use super::{
@@ -19,7 +18,7 @@ use super::{
     limit::{DnsTimeoutError, Limits, LookupLimit, deadline_after},
     resolver::{
         DnsAddressResolver, DnsCnameResolver, DnsResolver, DnsServiceBindingResolver,
-        DnsTxtResolver,
+        DnsTxtResolver, ResolvedIpAddr, ServiceBindingRecord,
     },
 };
 use crate::wire::{Name, Txt};
@@ -38,7 +37,7 @@ pub struct TokioDnsResolver {
     timeout: Duration,
     limit: LookupLimit,
     // rooted flag: `Domain` equality ignores the trailing dot getaddrinfo honours
-    in_flight: InFlight<(Domain, bool), Result<Vec<IpAddr>, HostLookupFailure>>,
+    in_flight: InFlight<(Domain, bool), Result<Vec<ResolvedIpAddr>, HostLookupFailure>>,
 }
 
 /// Each call asks for A and AAAA at once.
@@ -135,6 +134,14 @@ impl TokioDnsResolver {
         &self,
         domain: Domain,
     ) -> impl Stream<Item = Result<IpAddr, HostLookupError>> + Send + use<> {
+        self.resolved_addresses(domain)
+            .map(|result| result.map(|address| address.ip_addr()))
+    }
+
+    fn resolved_addresses(
+        &self,
+        domain: Domain,
+    ) -> impl Stream<Item = Result<ResolvedIpAddr, HostLookupError>> + Send + use<> {
         let (timeout, limit) = (self.timeout, self.limit.clone());
         let key = (domain.clone(), domain.is_fqdn());
         let flights = self.in_flight.clone();
@@ -173,10 +180,10 @@ impl DnsAddressResolver for TokioDnsResolver {
         &self,
         domain: Domain,
     ) -> impl Stream<Item = Result<Ipv4Addr, Self::Error>> + Send + '_ {
-        self.lookup_addresses(domain).filter_map(|result| {
+        self.resolved_addresses(domain).filter_map(|result| {
             std::future::ready(match result {
-                Ok(IpAddr::V4(addr)) => Some(Ok(addr)),
-                Ok(IpAddr::V6(_)) => None,
+                Ok(ResolvedIpAddr::V4(addr)) => Some(Ok(addr)),
+                Ok(ResolvedIpAddr::V6(_)) => None,
                 Err(err) => Some(Err(err.into_resolver_error())),
             })
         })
@@ -185,11 +192,11 @@ impl DnsAddressResolver for TokioDnsResolver {
     fn lookup_ipv6(
         &self,
         domain: Domain,
-    ) -> impl Stream<Item = Result<Ipv6Addr, Self::Error>> + Send + '_ {
-        self.lookup_addresses(domain).filter_map(|result| {
+    ) -> impl Stream<Item = Result<Ipv6AddrWithOptZone, Self::Error>> + Send + '_ {
+        self.resolved_addresses(domain).filter_map(|result| {
             std::future::ready(match result {
-                Ok(IpAddr::V6(addr)) => Some(Ok(addr)),
-                Ok(IpAddr::V4(_)) => None,
+                Ok(ResolvedIpAddr::V6(addr)) => Some(Ok(addr)),
+                Ok(ResolvedIpAddr::V4(_)) => None,
                 Err(err) => Some(Err(err.into_resolver_error())),
             })
         })
@@ -242,19 +249,25 @@ impl DnsServiceBindingResolver for TokioDnsResolver {
 
 impl DnsResolver for TokioDnsResolver {}
 
+fn native_addresses(address: impl ToSocketAddrs) -> std::io::Result<Vec<ResolvedIpAddr>> {
+    Ok(address
+        .to_socket_addrs()?
+        .map(|addr| match addr {
+            SocketAddr::V4(addr) => ResolvedIpAddr::V4(*addr.ip()),
+            SocketAddr::V6(addr) => ResolvedIpAddr::V6(addr.into()),
+        })
+        .collect())
+}
+
 async fn lookup_host(
     domain: Domain,
     timeout: Duration,
     limit: LookupLimit,
-) -> Result<Vec<IpAddr>, HostLookupFailure> {
+) -> Result<Vec<ResolvedIpAddr>, HostLookupFailure> {
     tracing::debug!(?timeout, %domain, "dns::tokio: getaddrinfo");
     let deadline = deadline_after(timeout);
     let task = limit.spawn_blocking(deadline, move |budget| {
-        (!budget.is_zero()).then(|| {
-            (domain.as_str(), 0)
-                .to_socket_addrs()
-                .map(|addrs| addrs.map(|addr| addr.ip()).collect())
-        })
+        (!budget.is_zero()).then(|| native_addresses((domain.as_str(), 0)))
     });
     let lookup = async move { tokio::time::timeout_at(deadline, task.await?).await.ok() };
     match lookup.await {
@@ -341,11 +354,25 @@ static_str_error! {
 
 #[cfg(test)]
 mod tests {
+    use std::{
+        assert_matches,
+        net::{Ipv6Addr, SocketAddrV6},
+    };
+
     use rama_core::{error::CauseExt as _, futures::future::join_all};
-    use std::assert_matches;
 
     use super::*;
     use crate::client::in_flight::Abandoned;
+
+    #[test]
+    fn native_host_results_preserve_the_observed_scope() {
+        for ip in ["fe80::1".parse().unwrap(), Ipv6Addr::LOCALHOST] {
+            let socket = SocketAddr::V6(SocketAddrV6::new(ip, 443, 7, 3));
+            let answers = native_addresses(&[socket][..]).unwrap();
+            assert_matches!(answers.as_slice(), [ResolvedIpAddr::V6(address)]
+                if address.eq_exact(&Ipv6AddrWithOptZone::new(ip, 3)));
+        }
+    }
 
     #[test]
     fn abandoned_lookups_finish() {
@@ -459,7 +486,7 @@ mod tests {
             );
             assert!(
                 v6.iter()
-                    .all(|addr| addr.as_ref().is_ok_and(Ipv6Addr::is_loopback))
+                    .all(|addr| addr.as_ref().is_ok_and(|address| address.ip.is_loopback()))
             );
             assert!(!v4.is_empty() || !v6.is_empty(), "localhost resolves");
         }

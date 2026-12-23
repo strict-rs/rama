@@ -25,6 +25,8 @@ use crate::{
 #[cfg(target_os = "linux")]
 mod linux_segments;
 
+mod routed;
+
 fn config(bytes: usize) -> DatagramForwardService {
     DatagramForwardService::new(NonZeroUsize::new(bytes).unwrap(), EcnPolicy::Preserve)
 }
@@ -405,15 +407,14 @@ async fn forwarding_unpolled_service_drops_both_socket_owners() {
 #[tokio::test(start_paused = true)]
 async fn forwarding_takes_a_v4_mapped_peer_as_that_peer() {
     timeout(Duration::from_secs(1), async {
-        // A v4-mapped peer is the same peer, as everywhere the validator is used.
         for (segment_size, mapped_peer) in [(3, false), (3, true), (0, true)] {
             let (client, down) = pair(24000);
             let (up, mut origin) = pair(25000);
             let address = client.local_addr().unwrap();
             let mut metadata = DatagramMetadata::empty();
-            metadata.peer = match (mapped_peer, address.ip_addr) {
+            metadata.peer = match (mapped_peer, address.ip_addr()) {
                 (true, IpAddr::V4(ip)) => {
-                    SocketAddress::new(ip.to_ipv6_mapped().into(), address.port)
+                    SocketAddress::new(ip.to_ipv6_mapped().into(), address.port())
                 }
                 _ => address,
             };
@@ -471,6 +472,7 @@ impl DatagramSender for ScriptedSender {
 #[derive(Debug)]
 struct ScriptedSocket {
     inner: MemoryDatagramSocket,
+    receive_failure: Option<fn() -> DatagramError>,
     failures: Arc<Mutex<VecDeque<fn() -> DatagramError>>>,
 }
 
@@ -500,6 +502,9 @@ impl DatagramSocket for ScriptedSocket {
         buffers: &mut [IoSliceMut<'_>],
         metadata: &mut [DatagramMetadata],
     ) -> Poll<Result<usize, DatagramError>> {
+        if let Some(failure) = self.receive_failure.take() {
+            return Poll::Ready(Err(failure()));
+        }
         self.inner.poll_recv(cx, buffers, metadata)
     }
 }
@@ -547,6 +552,7 @@ async fn forward_after_failure(
     let failures = Arc::new(Mutex::new(VecDeque::from([failure])));
     let egress = Peer {
         socket: ScriptedSocket {
+            receive_failure: None,
             inner: up,
             failures,
         },
@@ -701,6 +707,7 @@ async fn a_closed_destination_drains_the_other_direction_within_its_deadline() {
         let address = up.peer_addr().unwrap();
         let egress = Peer {
             socket: ScriptedSocket {
+                receive_failure: None,
                 inner: up,
                 failures: failures.clone(),
             },

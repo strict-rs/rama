@@ -1,3 +1,7 @@
+use crate::profile::{
+    model::app::AppIdentity,
+    selection::{DrawDomain, ProfileDraw, ProfileDrawContext},
+};
 use std::sync::Arc;
 
 use rama_core::{
@@ -47,7 +51,7 @@ use crate::{
             database::UserAgentDatabase,
             variants::{
                 ConnectionSelection, EmulationContext, ProfileSelector, SelectionError,
-                SelectionRequest, VariantPins, bootstrap::ConnectionBootstrapRequest,
+                SelectionRequest, VariantPins, VersionOffer, bootstrap::ConnectionBootstrapRequest,
             },
         },
     },
@@ -125,6 +129,7 @@ pub struct ProfileEmulateLayer<P = Arc<UserAgentDatabase>> {
 
 #[derive(Debug, Clone, Default)]
 struct EmulateConfig {
+    app_identity: Option<AppIdentity>,
     selector: ProfileSelector,
     seed: Option<ProfileSeed>,
     connection_key: Option<DrawKey>,
@@ -142,6 +147,14 @@ impl<P> ProfileEmulateLayer<P> {
         Self {
             source,
             config: EmulateConfig::default(),
+        }
+    }
+
+    rama_utils::macros::generate_set_and_with! {
+        /// Set the product for templated native profiles. A request AppIdentity overrides it.
+        pub fn app_identity(mut self, identity: AppIdentity) -> Self {
+            self.config.app_identity = Some(identity);
+            self
         }
     }
 
@@ -312,36 +325,8 @@ where
 
 impl<S, P: ProfileSource> ProfileEmulateService<S, P> {
     fn select<Body>(&self, req: &Request<Body>, detected: bool) -> Result<(), BoxError> {
-        if !is_auto(req) {
-            return self.select_once(req, None, true, detected);
-        }
-        // The profile's own versions are tried before any fallback to another identity.
-        for target in [None, Some(Version::HTTP_11), Some(Version::HTTP_2)] {
-            match self.select_once(req, target, false, detected) {
-                Err(error) => match error.downcast_ref::<SelectionError>() {
-                    Some(SelectionError::MissingFlow | SelectionError::MissingCapabilities(_)) => {}
-                    // No profile of this identity: only the relaxed selection can help.
-                    Some(SelectionError::MissingProfile) => break,
-                    _ => return Err(error),
-                },
-                Ok(()) => return Ok(()),
-            }
-        }
-        self.select_once(req, None, true, detected)
-    }
-
-    /// Select for the request, or for `target` when given; a selected `target` is set on it.
-    /// Only `relax` lets the selector loosen to another identity; `detected` marks a
-    /// User-Agent this layer read from the header rather than one the caller configured.
-    fn select_once<Body>(
-        &self,
-        req: &Request<Body>,
-        target: Option<Version>,
-        relax: bool,
-        detected: bool,
-    ) -> Result<(), BoxError> {
         let config = &self.config;
-        let required = required_capabilities(req, target).map_err(BoxError::from)?;
+        let required = required_capabilities(req).map_err(BoxError::from)?;
         let connection = req
             .extensions()
             .get_ref::<ConnectionContext>()
@@ -349,9 +334,7 @@ impl<S, P: ProfileSource> ProfileEmulateService<S, P> {
             .unwrap_or_default();
         let flow = request_flow(
             req,
-            target
-                .or_else(|| req.target_http_version())
-                .unwrap_or(req.version()),
+            req.target_http_version().unwrap_or(req.version()),
             connection,
         )?;
         let seed = config.seed.unwrap_or_else(random_seed);
@@ -366,13 +349,19 @@ impl<S, P: ProfileSource> ProfileEmulateService<S, P> {
                 .get_ref::<VariantPins>()
                 .copied()
                 .unwrap_or(config.pins),
+            // Without a caller's version or ALPN, the offer follows the profile's requests.
+            offer: if is_auto(req) {
+                VersionOffer::Narrowed
+            } else {
+                VersionOffer::Fixed
+            },
         };
         #[cfg(feature = "tls")]
         if req
             .target_protocol()
             .is_some_and(|protocol| protocol.is_secure())
             && let Some(config) = req.extensions().get_ref::<TargetEchConfig>()
-            && let Some(target) = req.connector_target()
+            && let Some(target) = req.connector_authority()
             && config.matches_target(&target)
         {
             request.client.ech_ready = Some(
@@ -380,21 +369,17 @@ impl<S, P: ProfileSource> ProfileEmulateService<S, P> {
                     .is_ok_and(|resolution| resolution.config.is_some()),
             );
         }
-        let fallback = if relax {
-            req.extensions()
-                .get_ref::<ProfileSelectFallback>()
-                .copied()
-                .unwrap_or(config.select_fallback)
-        } else {
-            ProfileSelectFallback::Abort
-        };
+        let fallback = req
+            .extensions()
+            .get_ref::<ProfileSelectFallback>()
+            .copied()
+            .unwrap_or(config.select_fallback);
         let mut selected = self.source.select_profile(&request, seed, connection_key);
         // An auto-detected User-Agent is a preference, not a configured selector: without a
         // profile of that User-Agent, such as for `desktop firefox`, the browser family is
         // emulated. A profile that exists is never swapped for another identity, and a
         // configured `user_agent` (selector or extension) is only relaxed by the fallback policy.
-        if relax
-            && detected
+        if detected
             && matches!(&selected, Err(SelectionError::MissingProfile))
             && config.selector.user_agent.is_none()
             && request.client.user_agent.is_some()
@@ -416,17 +401,18 @@ impl<S, P: ProfileSource> ProfileEmulateService<S, P> {
             selected = self.source.select_profile(&request, seed, connection_key);
         }
         let selected = selected?;
-        // An auto offer holds only the versions under which the profile can replay this
-        // request; a peer picking another would fail it after connecting.
-        let (target, selected) = match target {
-            None if is_auto(req) => match selected.for_flow_version() {
-                Some((version, narrowed)) => (Some(version), narrowed),
-                None => (None, selected),
-            },
-            target => (target, selected),
-        };
-        if let Some(target) = target {
-            req.extensions().insert(TargetHttpVersion(target));
+        // A narrowed offer holds the one version under which the profile replays this
+        // request; a peer picking the other would fail it after connecting.
+        if required.h1 && required.h2 {
+            let narrowed = selected.required();
+            let version = match (narrowed.h1, narrowed.h2) {
+                (true, false) => Some(Version::HTTP_11),
+                (false, true) => Some(Version::HTTP_2),
+                _ => None,
+            };
+            if let Some(version) = version {
+                req.extensions().insert(TargetHttpVersion(version));
+            }
         }
         let selected = Arc::new(
             if req.extensions().contains::<ConnectionBootstrapRequest>() {
@@ -441,14 +427,49 @@ impl<S, P: ProfileSource> ProfileEmulateService<S, P> {
             user_agent.platform = ?selected.profile().platform,
             "captured profile selected for emulation"
         );
-        req.extensions()
-            .insert(SelectedUserAgentProfile::from(selected.profile()));
+        let templates = &selected.profile().key.app_templates;
+        let published = if let Some(first) = templates.first() {
+            let template = if templates.len() == 1 {
+                first
+            } else {
+                let mut draw = ProfileDraw::new(
+                    seed,
+                    ProfileDrawContext {
+                        profile: selected.profile_id(),
+                        scope: selected.profile_id(),
+                        analysis_revision:
+                            crate::profile::analysis::profile::PROFILE_CLASSIFIER_REVISION,
+                        domain: DrawDomain::AppTemplate,
+                        key: request_key,
+                        slot: 0,
+                    },
+                );
+                &templates[draw.index(
+                    std::num::NonZeroU64::new(templates.len() as u64)
+                        .unwrap_or(std::num::NonZeroU64::MIN),
+                ) as usize]
+            };
+            let (text, rendered) = template.render(
+                req.extensions()
+                    .get_ref::<AppIdentity>()
+                    .or(config.app_identity.as_ref()),
+            )?;
+            req.extensions().insert(RenderedUserAgent(rendered));
+            SelectedUserAgentProfile::with_header(selected.profile(), Some(text))
+        } else {
+            SelectedUserAgentProfile::from(selected.profile())
+        };
+        req.extensions().insert(published);
         selected
             .emulation_context(seed, connection_key, request_key)
             .publish(req.extensions());
         Ok(())
     }
 }
+
+#[derive(Debug, Clone, Extension)]
+#[extension(tags(ua, http))]
+struct RenderedUserAgent(HeaderValue);
 
 /// Caller header names to emit first, in this order.
 #[derive(Debug, Clone, Extension)]
@@ -675,6 +696,12 @@ fn replay_request<Body>(
         None => selected.replay_request(&original)?,
     };
     if let Some(headers) = &mut replayed.headers {
+        if !selected_profile.profile().key.app_templates.is_empty()
+            && let Some(value) = req.extensions().get_ref::<RenderedUserAgent>()
+            && let Some(header) = headers.get_mut(USER_AGENT)
+        {
+            *header = value.0.clone();
+        }
         preserve::keep_caller_fields(req.extensions(), &original, headers, &mut replayed.report);
     }
     let mut report = connection_extensions
@@ -747,9 +774,9 @@ impl<S> Layer<S> for ProfileEmulateHttpRequestModifierLayer {
 fn effective_selector(selector: &ProfileSelector, agent: Option<&UserAgent>) -> ProfileSelector {
     let mut selector = selector.clone();
     if let Some(agent) = agent {
-        // A class hint such as `desktop` names no client; its device or platform narrows the draw.
-        let class_hint =
-            agent.info().is_none() && (agent.device().is_some() || agent.platform().is_some());
+        // A selector like "android okhttp" narrows the draw without
+        // requiring a captured header literally equal to those words.
+        let class_hint = agent.is_selector();
         let kind = agent
             .ua_kind()
             // A preserved HTTP agent hides the kind; the parsed header still names it.
@@ -796,15 +823,11 @@ fn is_auto<Body>(req: &Request<Body>) -> bool {
             .is_some_and(|protocol| protocol.is_secure())
 }
 
-fn required_capabilities<Body>(
-    req: &Request<Body>,
-    target: Option<Version>,
-) -> Result<CapabilitySet, SelectionError> {
-    let explicit = target.or_else(|| {
-        req.extensions()
-            .get_ref::<TargetHttpVersion>()
-            .map(|target| target.0)
-    });
+fn required_capabilities<Body>(req: &Request<Body>) -> Result<CapabilitySet, SelectionError> {
+    let explicit = req
+        .extensions()
+        .get_ref::<TargetHttpVersion>()
+        .map(|target| target.0);
     let version = explicit.unwrap_or(req.version());
     let configured = req.extensions().get_ref::<TlsAlpn>().cloned();
     if version == Version::HTTP_3 {

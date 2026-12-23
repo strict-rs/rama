@@ -293,13 +293,13 @@ async fn bind_tcp_and_quic(
     let mut attempt = 0;
     loop {
         attempt += 1;
-        let candidate = if address.port == 0 {
-            SocketAddress::new(address.ip_addr, rng.next_range(49152..65536) as u16)
+        let candidate = if address.port() == 0 {
+            address.with_port(rng.next_range(49152..65536) as u16)
         } else {
             address
         };
         let retryable = |error: &std::io::Error| {
-            address.port == 0
+            address.port() == 0
                 && attempt < 64
                 && matches!(
                     error.kind(),
@@ -1465,7 +1465,7 @@ async fn advertised_http3_moves_an_upgrade_only_when_allowed() {
             let request = Request::builder()
                 .uri(format!("https://{origin}/"))
                 .header("connection", "Upgrade")
-                .header("upgrade", "test")
+                .header("upgrade", "h2c")
                 .body(Body::empty())
                 .unwrap();
             let response = web.serve(request).await.unwrap();
@@ -1495,8 +1495,8 @@ async fn untranslatable_upgrades_stay_on_their_version() {
         let web = websocket_client();
         let cases: [(&str, &[(&str, &str)], &str); 5] = [
             (
-                "other",
-                &[("connection", "Upgrade"), ("upgrade", "test")],
+                "h2c",
+                &[("connection", "Upgrade"), ("upgrade", "h2c")],
                 "HTTP/1.1",
             ),
             (
@@ -2726,7 +2726,7 @@ async fn rewritten_https_origin_omits_default_port_on_the_wire() {
                 .unwrap();
             req.extensions().insert(TargetHttpVersion(version));
             req.extensions()
-                .insert(ConnectorTarget(target.address.parse().unwrap()));
+                .insert(ConnectorTarget::Authority(target.address.parse().unwrap()));
             let response = web.serve(req).await.unwrap();
             assert_eq!(response.headers()["x-origin-authority"], "localhost");
             response.into_body().collect().await.unwrap();

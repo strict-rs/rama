@@ -96,7 +96,7 @@ impl ClientConfigCache {
         if let Some(target) = ext.get_ref::<ConnectorTarget>() {
             return resolve_target_ech_for_preparation(
                 ext,
-                &target.0,
+                &target.as_authority(),
                 self.provider.supports_ech(),
             )
             .map_or(true, |resolution| {
@@ -387,10 +387,14 @@ impl<'a> ClientConfigRequest<'a> {
         } else {
             resolve_target_ech
         };
-        let resolution =
-            resolve(self.config.as_extensions(), &target.0, supported).map_err(|error| {
-                TlsConfigError::InvalidConfiguration(Box::new(TargetEchResolutionError(error)))
-            })?;
+        let resolution = resolve(
+            self.config.as_extensions(),
+            &target.as_authority(),
+            supported,
+        )
+        .map_err(|error| {
+            TlsConfigError::InvalidConfiguration(Box::new(TargetEchResolutionError(error)))
+        })?;
         if let Some(slot) = self.resolution {
             *slot.lock() = Some(resolution.clone());
         }
@@ -865,7 +869,7 @@ mod tests {
         let cache = ClientConfigCache::new(provider.clone(), TlsOptions::default());
         let discovery = Extensions::new();
         let target = "origin.example:443".parse().unwrap();
-        discovery.insert(ConnectorTarget(target));
+        discovery.insert(ConnectorTarget::Authority(target));
         let config = TlsClientConfig::new().with_overrides(&discovery);
         let peer = ServerName::from(Domain::from_static("origin.example"));
         let (result, ()) = tokio::join!(

@@ -143,7 +143,7 @@ use rama_http_types::proto::h2::frame::{
     self, Pseudo, PushPromiseHeaderError, Reason, Settings, StreamId,
 };
 use rama_http_types::proto::{
-    ext,
+    HeaderValueWhitespacePolicy, ext,
     h2::{PseudoHeader, PseudoHeaderOrder, PseudoHeaderSensitivity},
 };
 use rama_http_types::{
@@ -298,6 +298,9 @@ pub struct Builder {
 
     /// Fields a received header block may hold.
     max_headers: usize,
+
+    /// How outer SP and HTAB of regular field values are handled.
+    header_value_whitespace: HeaderValueWhitespacePolicy,
 
     /// Budget of streams refused or reset for what the peer sent.
     ///
@@ -595,6 +598,7 @@ where
             codec.set_max_recv_header_list_size(max as usize);
         }
         codec.set_max_recv_headers(builder.max_headers);
+        codec.set_received_header_value_whitespace(builder.header_value_whitespace.receive);
 
         // Send initial settings frame.
         let advertised = advertised.unwrap_or_else(|| builder.settings.clone());
@@ -640,6 +644,14 @@ where
         &mut self,
         cx: &mut Context<'_>,
     ) -> Poll<Option<Result<(Request<RecvStream>, SendResponse<B>), crate::h2::Error>>> {
+        // Streams the last drive read go out first, so the replies made in between
+        // share the write of the next drive; a connection closing now drives that first.
+        if !self.connection.closes_now()
+            && let Some(accepted) = self.next_accepted()
+        {
+            return Poll::Ready(Some(Ok(accepted)));
+        }
+
         // Always try to advance the internal state. Getting Pending also is
         // needed to allow this function to return Pending.
         if self.poll_closed(cx)?.is_ready() {
@@ -648,18 +660,23 @@ where
             return Poll::Ready(None);
         }
 
-        if let Some(inner) = self.connection.next_incoming() {
-            tracing::trace!("received incoming");
-            let (head, _) = inner.take_request().into_parts();
-            let body = RecvStream::new(FlowControl::new(inner.clone_to_opaque()));
-
-            let request = Request::from_parts(head, body);
-            let respond = SendResponse { inner };
-
-            return Poll::Ready(Some(Ok((request, respond))));
+        // A connection closing now hands out no further stream, also while its close
+        // is still being written.
+        if self.connection.closes_now() {
+            return Poll::Pending;
         }
+        match self.next_accepted() {
+            Some(accepted) => Poll::Ready(Some(Ok(accepted))),
+            None => Poll::Pending,
+        }
+    }
 
-        Poll::Pending
+    fn next_accepted(&mut self) -> Option<(Request<RecvStream>, SendResponse<B>)> {
+        let inner = self.connection.next_incoming()?;
+        tracing::trace!("received incoming");
+        let (head, _) = inner.take_request().into_parts();
+        let body = RecvStream::new(FlowControl::new(inner.clone_to_opaque()));
+        Some((Request::from_parts(head, body), SendResponse { inner }))
     }
 
     rama_utils::macros::generate_set_and_with! {
@@ -906,6 +923,7 @@ impl Builder {
             initial_target_connection_window_size: None,
             max_send_buffer_size: proto::DEFAULT_MAX_SEND_BUFFER_SIZE,
             max_headers: DEFAULT_MAX_HEADERS,
+            header_value_whitespace: HeaderValueWhitespacePolicy::DEFAULT,
             refused_stream_budget: Some(DEFAULT_REFUSED_STREAM_BUDGET),
             data_frame_budget: proto::DataFrameBudget::Auto,
         }
@@ -1097,6 +1115,19 @@ impl Builder {
         /// ```
         pub fn max_header_list_size(mut self, max: Option<u32>) -> Self {
             self.settings.config.max_header_list_size = max;
+            self
+        }
+    }
+
+    rama_utils::macros::generate_set_and_with! {
+        /// Sets how outer SP and HTAB of regular field values are handled, received and sent.
+        ///
+        /// With [`SentHeaderValueWhitespace::Trim`](rama_http_types::proto::SentHeaderValueWhitespace::Trim),
+        /// the default, values sent with outer whitespace
+        /// fail the send: this low-level API leaves trimming them to its caller.
+        /// See [`HeaderValueWhitespacePolicy`] for the deviation from RFC 9113 it allows.
+        pub fn header_value_whitespace(mut self, policy: HeaderValueWhitespacePolicy) -> Self {
+            self.header_value_whitespace = policy;
             self
         }
     }
@@ -1908,6 +1939,7 @@ where
                             // Server does not need to locally initiate any streams
                             initial_max_send_streams: 0,
                             refuse_push_promises: false,
+                            sent_header_value_whitespace: self.builder.header_value_whitespace.send,
                             max_send_buffer_size: self.builder.max_send_buffer_size,
                             reset_stream_duration: self.builder.reset_stream_duration,
                             reset_stream_max: self.builder.reset_stream_max,
@@ -2090,8 +2122,6 @@ impl proto::Peer for Peer {
         stream_id: StreamId,
         extensions: Extensions,
     ) -> Result<Self::Poll, Error> {
-        let mut b = Request::builder_with_extensions(extensions);
-
         macro_rules! malformed {
             ($($arg:tt)*) => {{
                 tracing::debug!($($arg)*);
@@ -2099,22 +2129,16 @@ impl proto::Peer for Peer {
             }}
         }
 
-        b = b.version(Version::HTTP_2);
-
-        let is_connect;
-        let is_options;
-        if let Some(method) = pseudo.method {
-            is_connect = method == Method::CONNECT;
-            is_options = method == Method::OPTIONS;
-            b = b.method(method);
-        } else {
+        let Some(method) = pseudo.method else {
             malformed!("malformed headers: missing method");
-        }
+        };
+        let is_connect = method == Method::CONNECT;
+        let is_options = method == Method::OPTIONS;
 
         let has_protocol = if let Some(protocol) = pseudo.protocol {
             if is_connect {
                 // Assert that we have the right type.
-                b = b.extension::<ext::Protocol>(protocol);
+                extensions.insert::<ext::Protocol>(protocol);
             } else {
                 malformed!("malformed headers: :protocol on non-CONNECT request");
             }
@@ -2235,34 +2259,17 @@ impl proto::Peer for Peer {
                 }
                 uri
             }
-            // origin-form: parse the path/query, then graft the typed authority and scheme.
-            Some(path) => {
-                let mut uri = match uri::Uri::parse(path) {
-                    // A fragment is never on the wire, as on HTTP/1 and HTTP/3.
-                    Ok(uri) => uri.without_fragment(),
-                    Err(why) => {
-                        malformed!("malformed headers: malformed path ({:?}): {}", path, why)
-                    }
-                };
-                // RFC 9113 §8.3.1: `:path` carries only the path/query of the
-                // target — the scheme and authority have their own pseudo-headers
-                // and MUST NOT appear here. Reject absolute-form values such as
-                // `https://evil/x`, which would otherwise inject an
-                // attacker-chosen authority when `:authority` is absent.
-                if uri.scheme().is_some() || uri.authority().is_some() {
-                    malformed!(
-                        "malformed headers: :path must be origin-form, not absolute-form ({:?})",
-                        path
-                    );
+            // origin-form, with the typed authority and scheme beside it. RFC 9113
+            // §8.3.1: `:path` carries only the path/query of the target; an
+            // absolute-form value such as `https://evil/x` would inject an
+            // attacker-chosen authority when `:authority` is absent, and is refused.
+            // A fragment is never on the wire, as on HTTP/1 and HTTP/3.
+            Some(path) => match uri::Uri::from_origin_form_parts(path, scheme, authority) {
+                Ok(uri) => uri,
+                Err(why) => {
+                    malformed!("malformed headers: malformed path ({:?}): {}", path, why)
                 }
-                if let Some(authority) = authority {
-                    uri.set_authority(authority);
-                }
-                if let Some(scheme) = scheme {
-                    uri.set_scheme(scheme);
-                }
-                uri
-            }
+            },
             // authority-form (CONNECT).
             None => match authority {
                 // The authority is already parsed; build the authority-form URI
@@ -2275,17 +2282,17 @@ impl proto::Peer for Peer {
             },
         };
 
-        b = b.uri(uri);
-
-        let mut request = match b.body(()) {
+        // Fields are set in place: a builder chain moves the request head at every step.
+        let mut request = match Request::builder_with_extensions(extensions).body(()) {
             Ok(request) => request,
             Err(e) => {
-                // TODO: Should there be more specialized handling for different
-                // kinds of errors
                 proto_err!(stream: "error building request: {}; stream={:?}", e, stream_id);
                 return Err(Error::library_reset(stream_id, Reason::PROTOCOL_ERROR));
             }
         };
+        *request.method_mut() = method;
+        *request.uri_mut() = uri;
+        *request.version_mut() = Version::HTTP_2;
 
         if let Some(scheme) = asterisk_scheme {
             request.extensions().insert(scheme);

@@ -266,7 +266,7 @@ where
     pub(super) fn parse<S>(
         &mut self,
         cx: &mut Context<'_>,
-        mut parse_ctx: ParseContext<'_>,
+        parse_ctx: &mut ParseContext<'_>,
     ) -> Poll<crate::Result<ParsedMessage<S::Incoming>>>
     where
         S: Http1Transaction,
@@ -292,7 +292,7 @@ where
             } else {
                 let curr_len = self.read_buf.len();
                 // A partial head that already holds the limit can only end up past it.
-                let max_header_size = max_header_size(&parse_ctx);
+                let max_header_size = max_header_size(parse_ctx);
                 if curr_len > 0 && curr_len >= max_header_size {
                     debug!("max_header_size ({max_header_size}) reached, closing");
                     return Poll::Ready(Err(crate::Error::new_too_large()));
@@ -351,7 +351,10 @@ where
             self.read_buf_strategy.next(),
             buf_max.saturating_sub(self.read_buf.len()),
         );
-        if self.read_buf_remaining_mut() < next {
+        // Room left behind earlier messages, whose heads still share the buffer, is
+        // read into while it holds half the wanted size, so small requests do not
+        // each take a new buffer.
+        if self.read_buf_remaining_mut() < next.div_ceil(2) {
             self.read_buf.reserve(next);
         }
 
@@ -1023,7 +1026,7 @@ mod tests {
         // We expect a `parse` to be not ready, and so can't await it directly.
         // Rather, this `poll_fn` will wrap the `Poll` result.
         std::future::poll_fn(|cx| {
-            let parse_ctx = ParseContext {
+            let mut parse_ctx = ParseContext {
                 req_method: &mut None,
                 h1_parser_config: Default::default(),
                 h1_max_headers: None,
@@ -1035,7 +1038,7 @@ mod tests {
             };
             assert!(
                 buffered
-                    .parse::<ClientTransaction>(cx, parse_ctx)
+                    .parse::<ClientTransaction>(cx, &mut parse_ctx)
                     .is_pending()
             );
             Poll::Ready(())
@@ -1045,6 +1048,49 @@ mod tests {
         assert_eq!(
             buffered.read_buf,
             b"HTTP/1.1 200 OK\r\nServer: rama\r\n"[..]
+        );
+    }
+
+    #[cfg(not(miri))]
+    #[tokio::test]
+    async fn small_heads_share_one_read_buffer() {
+        use rama_core::ServiceInput;
+        use rama_core::extensions::Extensions;
+
+        use crate::proto::h1::ServerTransaction;
+
+        const FIRST: &[u8] = b"GET /a HTTP/1.1\r\nHost: a\r\n\r\n";
+        let mock = Mock::new()
+            .read(FIRST)
+            .read(b"GET /b HTTP/1.1\r\nHost: b\r\n\r\n")
+            .build();
+        let mut buffered = Buffered::<_, Cursor<Vec<u8>>>::new(ServiceInput::new(mock));
+        let mut parse = async || {
+            std::future::poll_fn(|cx| {
+                let mut parse_ctx = ParseContext {
+                    req_method: &mut None,
+                    h1_parser_config: Default::default(),
+                    h1_max_headers: None,
+                    h1_max_header_size: None,
+                    h09_responses: false,
+                    on_informational: &mut None,
+                    informational_left: None,
+                    prepared_extensions: &mut Some(Extensions::default()),
+                };
+                buffered.parse::<ServerTransaction>(cx, &mut parse_ctx)
+            })
+            .await
+            .unwrap()
+        };
+
+        // The first head stays alive, as a request being served does.
+        let first = parse().await;
+        let second = parse().await;
+        let host = |msg: &ParsedMessage<_>| msg.head.headers["host"].as_bytes().as_ptr();
+        assert_eq!(
+            host(&second) as usize - host(&first) as usize,
+            FIRST.len(),
+            "second head read in after the first"
         );
     }
 

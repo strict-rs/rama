@@ -1538,7 +1538,7 @@ pub(super) fn proxy_address(
     };
     Ok(ProxyAddress {
         protocol: protocol.into(),
-        address: HostWithPort::new(host, port),
+        address: HostWithPort::new(host, port).into(),
         credential: None,
     })
 }
@@ -1682,7 +1682,7 @@ mod tests {
                 .proxy_address()
                 .unwrap()
                 .address
-                .host
+                .host()
                 .to_str(),
             "http.proxy"
         );
@@ -1691,7 +1691,7 @@ mod tests {
                 .proxy_address()
                 .unwrap()
                 .address
-                .host
+                .host()
                 .to_str(),
             "https.proxy"
         );
@@ -1700,7 +1700,7 @@ mod tests {
                 .proxy_address()
                 .unwrap()
                 .address
-                .host
+                .host()
                 .to_str(),
             "http.proxy"
         );
@@ -1709,7 +1709,7 @@ mod tests {
                 .proxy_address()
                 .unwrap()
                 .address
-                .host
+                .host()
                 .to_str(),
             "https.proxy"
         );
@@ -1745,7 +1745,7 @@ mod tests {
                     .proxy_address()
                     .unwrap()
                     .address
-                    .host
+                    .host()
                     .to_str(),
                 "socks.proxy",
             );
@@ -1772,7 +1772,7 @@ mod tests {
                 .extensions
                 .get_ref::<ProxyRoute>()
                 .and_then(ProxyRoute::proxy_address)
-                .map(|address| address.address.host.to_string()),
+                .map(|address| address.address.host().to_string()),
             Some("system.proxy".to_owned())
         );
         assert!(!proxied.extensions.contains::<ProxyRoutes>());
@@ -1808,7 +1808,7 @@ mod tests {
                 .extensions
                 .get_ref::<ProxyRoute>()
                 .and_then(ProxyRoute::proxy_address)
-                .map(|address| address.address.host.to_string()),
+                .map(|address| address.address.host().to_string()),
             Some("system.proxy".to_owned())
         );
 
@@ -1850,7 +1850,7 @@ mod tests {
                 .extensions
                 .get_ref::<ProxyRoute>()
                 .and_then(ProxyRoute::proxy_address)
-                .map(|address| address.address.host.to_string()),
+                .map(|address| address.address.host().to_string()),
             Some("existing.proxy".to_owned())
         );
     }
@@ -1882,7 +1882,7 @@ mod tests {
                 .extensions
                 .get_ref::<ProxyRoute>()
                 .and_then(ProxyRoute::proxy_address)
-                .map(|address| address.address.host.to_string()),
+                .map(|address| address.address.host().to_string()),
             Some("system.proxy".to_owned())
         );
 
@@ -2029,7 +2029,7 @@ mod tests {
                     .proxy_address()
                     .unwrap()
                     .address
-                    .host
+                    .host()
                     .to_str()
                     .into_owned()
             })
@@ -2062,7 +2062,7 @@ mod tests {
                 .proxy_address()
                 .unwrap()
                 .address
-                .host
+                .host()
                 .to_str(),
             "system.proxy"
         );
@@ -2121,7 +2121,7 @@ mod tests {
                 .proxy_address()
                 .unwrap()
                 .address
-                .host
+                .host()
                 .to_str(),
             "pac.proxy"
         );
@@ -2277,7 +2277,7 @@ mod tests {
                 .proxy_address()
                 .unwrap()
                 .address
-                .host
+                .host()
                 .to_str(),
             "https.proxy"
         );
@@ -2316,7 +2316,7 @@ mod tests {
                 .proxy_address()
                 .unwrap()
                 .address
-                .host
+                .host()
                 .to_str(),
             "fixed.proxy"
         );
@@ -2509,6 +2509,17 @@ mod tests {
             assert_matches!(routes.as_ref().unwrap().as_slice(), [ProxyRoute::Direct]);
         }
         assert_matches!(seen[4].as_ref().unwrap().as_slice(), [ProxyRoute::Proxy(_)]);
+
+        #[cfg(feature = "idna")]
+        {
+            let direct = SystemProxyConfig::default().with_http_proxy(proxy(
+                Protocol::HTTP,
+                "system.proxy",
+                8080,
+            ));
+            let uri = Uri::parse("http://ｌｏｃａｌｈｏｓｔ/").unwrap();
+            assert_matches!(direct.fixed_route(&uri), Some(ProxyRoute::Direct));
+        }
     }
 
     #[tokio::test]
@@ -2540,6 +2551,12 @@ mod tests {
         ] {
             service.serve(TestInput::new(uri)).await.unwrap();
         }
+
+        #[cfg(feature = "idna")]
+        service
+            .serve(TestInput::new("http://ｌｏｃａｌｈｏｓｔ/"))
+            .await
+            .unwrap();
 
         assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 0);
         assert!(
@@ -2781,7 +2798,7 @@ mod tests {
 
         let config = layer.cached_config().unwrap();
         assert_eq!(
-            config.http_proxy().unwrap().address.host.to_str(),
+            config.http_proxy().unwrap().address.host().to_str(),
             "lazy.proxy"
         );
         assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 1);
@@ -2816,12 +2833,18 @@ mod tests {
             .with_config_change_trigger(trigger);
 
         let old = layer.config().await.unwrap();
-        assert_eq!(old.http_proxy().unwrap().address.host.to_str(), "old.proxy");
+        assert_eq!(
+            old.http_proxy().unwrap().address.host().to_str(),
+            "old.proxy"
+        );
         changed.store(true, std::sync::atomic::Ordering::Release);
         let new = layer.config().await.unwrap();
         let still_new = layer.config().await.unwrap();
 
-        assert_eq!(new.http_proxy().unwrap().address.host.to_str(), "new.proxy");
+        assert_eq!(
+            new.http_proxy().unwrap().address.host().to_str(),
+            "new.proxy"
+        );
         assert!(Arc::ptr_eq(&new, &still_new));
         assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 2);
     }
@@ -2881,17 +2904,20 @@ mod tests {
 
         changed.store(true, std::sync::atomic::Ordering::Release);
         let stale = layer.config().await.unwrap();
-        assert_eq!(stale.http_proxy().unwrap().address.host, "cached.proxy");
+        assert_eq!(
+            stale.http_proxy().unwrap().address.host().to_str(),
+            "cached.proxy"
+        );
 
         release_refresh.notify_one();
         let first = first.await.unwrap().unwrap();
         assert_eq!(
-            first.http_proxy().unwrap().address.host,
+            first.http_proxy().unwrap().address.host().to_str(),
             "first-refresh.proxy"
         );
         let second = layer.config().await.unwrap();
         assert_eq!(
-            second.http_proxy().unwrap().address.host,
+            second.http_proxy().unwrap().address.host().to_str(),
             "second-refresh.proxy"
         );
         assert_eq!(reads.load(std::sync::atomic::Ordering::Relaxed), 2);
@@ -2948,7 +2974,8 @@ mod tests {
                 .http_proxy()
                 .unwrap()
                 .address
-                .host,
+                .host()
+                .to_str(),
             "cached.proxy"
         );
         refresh.abort();
@@ -2956,7 +2983,7 @@ mod tests {
 
         let refreshed = layer.config().await.unwrap();
         assert_eq!(
-            refreshed.http_proxy().unwrap().address.host,
+            refreshed.http_proxy().unwrap().address.host().to_str(),
             "refreshed.proxy"
         );
         assert_eq!(reads.load(std::sync::atomic::Ordering::Relaxed), 2);
@@ -3050,7 +3077,7 @@ mod tests {
                     .http_proxy()
                     .unwrap()
                     .address
-                    .host
+                    .host()
                     .to_str(),
                 "cached.proxy"
             );
@@ -3120,7 +3147,7 @@ mod tests {
                 .proxy_address()
                 .unwrap()
                 .address
-                .host
+                .host()
                 .to_str(),
             "lazy.proxy"
         );
@@ -3331,7 +3358,7 @@ mod tests {
         let fresh = layer.config().await.unwrap();
 
         assert_eq!(
-            fresh.http_proxy().unwrap().address.host.to_str(),
+            fresh.http_proxy().unwrap().address.host().to_str(),
             "new.proxy"
         );
         assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 3);
@@ -3379,7 +3406,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(
-            stale.http_proxy().unwrap().address.host.to_str(),
+            stale.http_proxy().unwrap().address.host().to_str(),
             "old.proxy"
         );
         assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 2);
@@ -3391,7 +3418,7 @@ mod tests {
             .unwrap()
             .unwrap();
         assert_eq!(
-            fresh.http_proxy().unwrap().address.host.to_str(),
+            fresh.http_proxy().unwrap().address.host().to_str(),
             "new.proxy"
         );
     }
@@ -3426,12 +3453,12 @@ mod tests {
 
         let stale = layer.config().await.unwrap();
         assert_eq!(
-            stale.http_proxy().unwrap().address.host.to_str(),
+            stale.http_proxy().unwrap().address.host().to_str(),
             "old.proxy"
         );
         let fresh = layer.config().await.unwrap();
         assert_eq!(
-            fresh.http_proxy().unwrap().address.host.to_str(),
+            fresh.http_proxy().unwrap().address.host().to_str(),
             "new.proxy"
         );
         assert_eq!(calls.load(std::sync::atomic::Ordering::Relaxed), 3);
@@ -3498,7 +3525,7 @@ mod tests {
                     .proxy_address()
                     .unwrap()
                     .address
-                    .host
+                    .host()
                     .to_str()
                     .into_owned()
             })

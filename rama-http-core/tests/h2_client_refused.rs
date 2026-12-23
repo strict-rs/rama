@@ -103,6 +103,84 @@ async fn head_response_preserves_content_length_and_reports_an_empty_body() {
     origin.abort();
 }
 
+fn assert_protocol_error(error: &(dyn std::error::Error + 'static)) {
+    let reason = rama_core::error::error_chain(error)
+        .find_map(|cause| cause.downcast_ref::<rama_http_core::h2::Error>())
+        .and_then(rama_http_core::h2::Error::reason);
+    assert_eq!(reason, Some(Reason::PROTOCOL_ERROR), "{error:?}");
+}
+
+#[tokio::test]
+async fn no_content_strips_zero_and_rejects_positive_lengths() {
+    use rama_http::body::util::BodyExt as _;
+
+    for (length, end_stream) in [("0", true), ("13", true), ("13", false)] {
+        let (client, mut origin, _driver) = connect().await;
+        let response = send(&client, "GET", "");
+        let (_, mut reply) = next_stream(&mut origin).await;
+        let _stream = reply
+            .send_response(
+                Response::builder()
+                    .status(204)
+                    .header("content-length", length)
+                    .body(())
+                    .unwrap(),
+                end_stream,
+            )
+            .unwrap();
+        let origin = tokio::spawn(async move { while origin.accept().await.is_some() {} });
+        let result = timeout(Duration::from_secs(5), response)
+            .await
+            .unwrap()
+            .unwrap();
+        if length == "0" {
+            let response = result.unwrap();
+            assert_eq!(response.status(), 204);
+            assert!(!response.headers().contains_key("content-length"));
+            assert!(
+                response
+                    .into_body()
+                    .collect()
+                    .await
+                    .unwrap()
+                    .to_bytes()
+                    .is_empty()
+            );
+        } else {
+            assert_protocol_error(&result.unwrap_err());
+        }
+        origin.abort();
+    }
+}
+
+#[tokio::test]
+async fn no_content_rejects_data_even_without_content_length() {
+    use rama_http::body::util::BodyExt as _;
+
+    let (client, mut origin, _driver) = connect().await;
+    let response = send(&client, "GET", "");
+    let (_, mut reply) = next_stream(&mut origin).await;
+    let mut stream = reply
+        .send_response(Response::builder().status(204).body(()).unwrap(), false)
+        .unwrap();
+    let origin = tokio::spawn(async move { while origin.accept().await.is_some() {} });
+    let response = timeout(Duration::from_secs(5), response)
+        .await
+        .unwrap()
+        .unwrap()
+        .unwrap();
+    assert_eq!(response.status(), 204);
+    stream
+        .send_data(Bytes::from_static(b"content"), true)
+        .unwrap();
+    let error = timeout(Duration::from_secs(5), response.into_body().collect())
+        .await
+        .unwrap()
+        .unwrap_err();
+    assert_protocol_error(&error);
+    origin.abort();
+}
+
 async fn assert_refused(
     resp: JoinHandle<rama_http_core::Result<Response<Incoming>>>,
     refused: bool,
@@ -266,4 +344,21 @@ async fn locally_detected_connection_error_is_never_refused() {
         .expect("h2 cause");
     assert!(cause.is_go_away() && cause.is_library(), "got: {err:?}");
     assert!(!err.is_refused(), "processed: {err:?}");
+}
+
+/// An abrupt shutdown closes the connection before streams already read but
+/// not yet accepted are handed out.
+#[tokio::test]
+async fn abrupt_shutdown_hands_out_no_queued_stream() {
+    let (client, mut origin, _conn) = connect().await;
+    let _first = send(&client, "GET", "");
+    let _second = send(&client, "GET", "");
+    // Both heads reach the origin's transport before it reads.
+    sleep(Duration::from_millis(50)).await;
+    let _accepted = next_stream(&mut origin).await;
+    origin.abrupt_shutdown(Reason::NO_ERROR);
+    let next = timeout(Duration::from_secs(5), origin.accept())
+        .await
+        .unwrap();
+    assert!(next.is_none(), "queued stream handed out: {next:?}");
 }

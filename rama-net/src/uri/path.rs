@@ -261,12 +261,16 @@ impl<'a> From<&'a str> for PathRef<'a> {
 
 impl PartialEq for PathRef<'_> {
     fn eq(&self, other: &Self) -> bool {
-        self.segments()
-            .zip_longest(other.segments())
-            .all(|segment_pair| {
-                let (segment_a, segment_b) = segment_pair.left_and_right();
-                segment_a == segment_b
-            })
+        // Identical bytes split into identical segments.
+        self.bytes == other.bytes
+            || self.bytes.starts_with(b"/") == other.bytes.starts_with(b"/")
+                && self
+                    .segments()
+                    .zip_longest(other.segments())
+                    .all(|segment_pair| {
+                        let (segment_a, segment_b) = segment_pair.left_and_right();
+                        segment_a == segment_b
+                    })
     }
 }
 
@@ -274,6 +278,13 @@ impl Eq for PathRef<'_> {}
 
 impl Ord for PathRef<'_> {
     fn cmp(&self, other: &Self) -> core::cmp::Ordering {
+        let rooted = self
+            .bytes
+            .starts_with(b"/")
+            .cmp(&other.bytes.starts_with(b"/"));
+        if !rooted.is_eq() {
+            return rooted;
+        }
         for segment_pair in self.segments().zip_longest(other.segments()) {
             match segment_pair.left_and_right() {
                 (None, None) => (),
@@ -328,7 +339,11 @@ impl<'a> PartialEq<PathRef<'a>> for &str {
 
 impl Hash for PathRef<'_> {
     fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
-        let mut separator = "";
+        let mut separator = if self.bytes.starts_with(b"/") {
+            "/"
+        } else {
+            ""
+        };
         for segment in self.segments() {
             separator.hash(state);
             separator = "/";
@@ -446,6 +461,19 @@ impl<'a> PathSegment<'a> {
     #[inline(always)]
     pub fn as_encoded_str(self) -> Cow<'a, str> {
         encoded_segment(self.raw)
+    }
+
+    /// Matching decoded bytes directly also preserves malformed percent escapes:
+    /// encoding a raw byte and immediately decoding it gives the original byte.
+    pub(super) fn match_bytes(self, decode: bool) -> Cow<'a, [u8]> {
+        if decode {
+            maybe_decode(self.raw, true)
+        } else {
+            match self.as_encoded_str() {
+                Cow::Borrowed(value) => Cow::Borrowed(value.as_bytes()),
+                Cow::Owned(value) => Cow::Owned(value.into_bytes()),
+            }
+        }
     }
 
     /// Percent-decoded segment.
@@ -719,7 +747,8 @@ fn segment_body_bounds(body: &[u8], target: usize) -> Option<(usize, usize)> {
 
 #[inline]
 pub(super) fn maybe_decode(bytes: &[u8], decode: bool) -> Cow<'_, [u8]> {
-    if decode {
+    // A byte search finds the common escape-free case faster than the decoder's byte walk.
+    if decode && memchr::memchr(b'%', bytes).is_some() {
         percent_decode(bytes).into()
     } else {
         Cow::Borrowed(bytes)
@@ -877,6 +906,32 @@ pub(super) fn match_suffix_in_body(
 #[cfg(test)]
 mod segment_eq_fix_tests {
     use super::*;
+
+    #[test]
+    fn segment_match_bytes_agree_with_the_encoded_view() {
+        for raw in [
+            &b"users"[..],
+            b"",
+            b"a b",
+            b"raw%oops",
+            b"%%2F",
+            b"%252F",
+            b"a%2Fb",
+            b"%ff",
+            b"\xff",
+            "café".as_bytes(),
+        ] {
+            let segment = PathSegment::new(raw);
+            let encoded = segment.as_encoded_str();
+            for decode in [true, false] {
+                assert_eq!(
+                    segment.match_bytes(decode),
+                    maybe_decode(encoded.as_bytes(), decode),
+                    "{raw:?}, decode={decode}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn distinct_invalid_utf8_segments_do_not_coalesce() {

@@ -1,6 +1,6 @@
 [package]
 name         = "stask"
-version = "0.5.0"
+version = "0.6.0"
 edition = "2024"
 authors = ["Glen De Cauwsemaecker <glen@plabayo.tech>"]
 repository = "https://github.com/strict-rs/rama"
@@ -20,7 +20,7 @@ name = "stask"
 path = "src/main.rs"
 
 [dependencies]
-template-stask = { version = "0.8.2", registry = "strict" }
+template-stask = { version = "0.16.0", registry = "strict" }
 
 # Empty on purpose: `stask` takes the workspace lints from the strict stage on.
 [lints]

@@ -528,15 +528,29 @@ impl LiteralIndexNode {
         let segment = segment.as_encoded_str();
         let bytes = segment.as_ref().as_bytes();
         // An escaped byte is compared decoded, which no key spells.
-        if self.children.len() <= LITERAL_INDEX_SCAN_LIMIT || bytes.contains(&b'%') {
+        if bytes.contains(&b'%') {
             for edge in &self.children {
-                if match_segment(&edge.elems, 0, bytes, edge.opts, &mut Sink::Ignore) {
+                if match_segment(
+                    &edge.elems,
+                    0,
+                    &maybe_decode(bytes, edge.opts.percent_decode),
+                    edge.opts,
+                    &mut Sink::Ignore,
+                ) {
                     edge.child.collect(segments.clone(), found);
                 }
             }
             return;
         }
         // Without escapes a literal matches exactly when its key spells the segment.
+        if self.children.len() <= LITERAL_INDEX_SCAN_LIMIT {
+            for edge in &self.children {
+                if literal_eq(&edge.key, bytes, edge.opts.ignore_ascii_case) {
+                    edge.child.collect(segments.clone(), found);
+                }
+            }
+            return;
+        }
         for edge in self.keyed(bytes) {
             edge.child.collect(segments.clone(), found);
         }
@@ -775,30 +789,13 @@ impl<T> PathRouter<T> {
         let matched = self.root.match_prefix(segments, 0)?;
         let captures = if !matched.route.has_captures {
             PathCaptures::empty(&matched.route.pattern.names)
-        } else if segments.len() == content.len() {
-            matched.route.pattern.captures(path)?
         } else {
-            // Captures come from the segments this lookup may cover, not from the whole path.
-            let mut covered = String::new();
-            for segment in segments {
-                covered.push('/');
-                covered.push_str(segment.as_ref());
-            }
-            let captures = matched
+            // Bind exactly the prefix chosen by the trie. A second unbounded
+            // prefix search could stop at an earlier occurrence of a literal.
+            matched
                 .route
                 .pattern
-                .captures(PathRef::from_raw_str(&covered))?;
-            PathCaptures {
-                names: captures.names,
-                bindings: captures
-                    .bindings
-                    .into_iter()
-                    .map(|binding| Binding {
-                        value: Cow::Owned(binding.value.into_owned()),
-                        ..binding
-                    })
-                    .collect(),
-            }
+                .captures_with_prefix_mode(path, false, Some(matched.consumed))?
         };
         Some(PathRouteMatch {
             value: &matched.route.value,
@@ -963,7 +960,7 @@ impl<T> PathRouteNode<T> {
                         if match_segment(
                             elems,
                             *ambiguity,
-                            segment.as_ref().as_bytes(),
+                            &maybe_decode(segment.as_bytes(), edge.opts.percent_decode),
                             edge.opts,
                             &mut sink,
                         ) && let Some(candidate) = edge.child.match_prefix(segments, index + 1)
@@ -1255,7 +1252,7 @@ impl PathPattern {
         // Split on `/`. An empty `body` (root pattern `/`) yields no
         // segments, which together with `TrailingSlash::Required` matches
         // exactly `/`.
-        if !body.is_empty() {
+        if !body.is_empty() || raw == b"/" && trailing != TrailingSlash::Forbidden {
             for seg in body.split(|&b| b == b'/') {
                 match parse_catchall(seg) {
                     Some(CatchAll::Anon) => {
@@ -1438,7 +1435,7 @@ impl PathPattern {
                     if !match_segment(
                         elems,
                         *ambiguity,
-                        seg.as_encoded_str().as_ref().as_bytes(),
+                        &seg.match_bytes(self.opts.percent_decode),
                         self.opts,
                         &mut ignore,
                     ) {
@@ -1479,17 +1476,18 @@ impl PathPattern {
     /// ```
     #[must_use]
     pub fn captures<'p>(&self, path: PathRef<'p>) -> Option<PathCaptures<'_, 'p>> {
-        self.captures_with_prefix_mode(path, self.prefix)
+        self.captures_with_prefix_mode(path, self.prefix, None)
     }
 
     fn captures_exact<'p>(&self, path: PathRef<'p>) -> Option<PathCaptures<'_, 'p>> {
-        self.captures_with_prefix_mode(path, false)
+        self.captures_with_prefix_mode(path, false, None)
     }
 
     fn captures_with_prefix_mode<'p>(
         &self,
         path: PathRef<'p>,
         prefix: bool,
+        consumed: Option<usize>,
     ) -> Option<PathCaptures<'_, 'p>> {
         // A capture-free pattern binds nothing, so the allocation-free match decides it.
         if self.capture_free && !self.prefix && !prefix {
@@ -1499,8 +1497,8 @@ impl PathPattern {
         }
         // Leading literal segments match positionally, so a miss on one settles
         // the pattern before the path is split and collected.
-        let mut segments = path.segments();
-        let mut all: SmallVec<[EncodedSegment<'p>; 8]> = SmallVec::new();
+        let mut segments = path.segments().take(consumed.unwrap_or(usize::MAX));
+        let mut all: SmallVec<[Cow<'p, [u8]>; 8]> = SmallVec::new();
         for segment in &self.segments {
             let PatternSegment::Normal {
                 elems,
@@ -1509,25 +1507,19 @@ impl PathPattern {
             else {
                 break;
             };
-            let candidate = segments.next()?.as_encoded_str();
-            if !match_segment(
-                elems,
-                0,
-                candidate.as_ref().as_bytes(),
-                self.opts,
-                &mut Sink::Ignore,
-            ) {
+            let candidate = segments.next()?.match_bytes(self.opts.percent_decode);
+            if !match_segment(elems, 0, &candidate, self.opts, &mut Sink::Ignore) {
                 return None;
             }
             all.push(candidate);
         }
         let matched = all.len();
-        all.extend(segments.map(|segment| segment.as_encoded_str()));
+        all.extend(segments.map(|segment| segment.match_bytes(self.opts.percent_decode)));
 
         // A prefix match ignores trailing segments + trailing-slash policy, so
         // it matches against all segments; a full match trims the trailing-`/`
         // marker and enforces the policy.
-        let segs: &[EncodedSegment<'p>] = if prefix {
+        let segs: &[Cow<'p, [u8]>] = if prefix || consumed.is_some() {
             &all
         } else {
             self.check_trailing(&all)?
@@ -1556,10 +1548,7 @@ impl PathPattern {
     /// `/` (so `/a/` -> ["a", ""]); we consume that here rather than letting
     /// it leak into element matching. The bare root `/` is a lone empty
     /// segment that carries the root slash but no content.
-    fn check_trailing<'s, 'p>(
-        &self,
-        segs: &'s [EncodedSegment<'p>],
-    ) -> Option<&'s [EncodedSegment<'p>]> {
+    fn check_trailing<'s, 'p>(&self, segs: &'s [Cow<'p, [u8]>]) -> Option<&'s [Cow<'p, [u8]>]> {
         // Root `/` (lone empty segment) carries the slash but no content; a
         // final empty segment after real content is the trailing-`/` marker.
         let last_empty = segs.last().is_some_and(|s| s.is_empty());
@@ -1953,7 +1942,7 @@ impl SeqMemo {
 /// accepted (leading-run match) instead of requiring full consumption.
 fn match_sequence<'p>(
     pats: &[PatternSegment],
-    segs: &[EncodedSegment<'p>],
+    segs: &[Cow<'p, [u8]>],
     opts: PathMatchOptions,
     sink: &mut Sink<'_, 'p>,
     memo: &mut SeqMemo,
@@ -1986,7 +1975,7 @@ fn match_sequence<'p>(
         Some((PatternSegment::Normal { elems, ambiguity }, rest)) => {
             let mark = sink.len();
             if let Some((seg, segs_rest)) = segs.split_first()
-                && match_segment(elems, *ambiguity, seg.as_ref().as_bytes(), opts, sink)
+                && match_segment(elems, *ambiguity, seg, opts, sink)
                 && match_sequence(rest, segs_rest, opts, sink, memo, prefix)
             {
                 return true;
@@ -2064,7 +2053,7 @@ fn optional_whole_segment_binding(elems: &[Element]) -> Option<OptionalWholeSegm
 fn match_catch_all<'p>(
     name: Option<(usize, usize)>,
     rest: &[PatternSegment],
-    segs: &[EncodedSegment<'p>],
+    segs: &[Cow<'p, [u8]>],
     opts: PathMatchOptions,
     sink: &mut Sink<'_, 'p>,
     memo: &mut SeqMemo,
@@ -2074,7 +2063,7 @@ fn match_catch_all<'p>(
         let mark = sink.len();
         if match_sequence(rest, &segs[take..], opts, sink, memo, prefix) {
             // Record only once the tail matched, so discarded attempts cost nothing.
-            let value = join_decoded(&segs[..take], opts.percent_decode);
+            let value = join_decoded(&segs[..take]);
             let (name_start, name_len, is_glob) = match name {
                 Some((start, len)) => (start, len, false),
                 None => (0, 0, true),
@@ -2097,23 +2086,21 @@ fn match_catch_all<'p>(
 
 /// Match one pattern segment's elements against one path segment's bytes.
 ///
-/// The path segment is decoded once (per `percent_decode`) up front, then
-/// elements are matched against the decoded bytes via greedy backtracking.
+/// The caller supplies the segment spelling selected by its percent-decoding policy.
 /// `ambiguity` is the segment's precomputed backtrack-source count; >= 2
 /// switches on failure memoization.
 fn match_segment<'p>(
     elems: &[Element],
     ambiguity: usize,
-    raw_seg: &[u8],
+    decoded: &[u8],
     opts: PathMatchOptions,
     sink: &mut Sink<'_, 'p>,
 ) -> bool {
-    let decoded = maybe_decode(raw_seg, opts.percent_decode);
     if ambiguity >= 2 {
         let mut memo = ElemMemo::new(elems.len(), decoded.len());
-        match_elems(elems, &decoded, opts, sink, &mut Some(&mut memo))
+        match_elems(elems, decoded, opts, sink, &mut Some(&mut memo))
     } else {
-        match_elems(elems, &decoded, opts, sink, &mut None)
+        match_elems(elems, decoded, opts, sink, &mut None)
     }
 }
 
@@ -2262,7 +2249,7 @@ fn match_empty_capture<'p>(
 
 /// '/'-join decoded segment values into an owned string, in a single pass
 /// (no intermediate `Vec<String>`).
-fn join_decoded<'p>(segs: &[EncodedSegment<'p>], decode: bool) -> Cow<'p, str> {
+fn join_decoded<'p>(segs: &[Cow<'p, [u8]>]) -> Cow<'p, str> {
     // Decoded length ≤ raw length; pre-size for raw bytes plus separators.
     let cap = segs.iter().map(|s| s.len()).sum::<usize>() + segs.len();
     let mut out = String::with_capacity(cap);
@@ -2270,10 +2257,7 @@ fn join_decoded<'p>(segs: &[EncodedSegment<'p>], decode: bool) -> Cow<'p, str> {
         if i > 0 {
             out.push('/');
         }
-        out.push_str(&String::from_utf8_lossy(&maybe_decode(
-            s.as_ref().as_bytes(),
-            decode,
-        )));
+        out.push_str(&String::from_utf8_lossy(s));
     }
     Cow::Owned(out)
 }
@@ -2366,6 +2350,30 @@ mod path_router_candidate_tests {
         let rank = |pattern: &str| path_router_specificity(&PathPattern::new(pattern));
         assert!(rank("/files/{name}.json") > rank("/files/{name}"));
         assert!(rank("/files/{}.json") > rank("/files/{name}"));
+    }
+
+    #[test]
+    fn a_few_literal_routes_match_by_case_and_escape_rules() {
+        let mut router = PathRouter::new();
+        let folded = PathMatchOptions {
+            ignore_ascii_case: true,
+            ..PathMatchOptions::default()
+        };
+        for (id, pattern) in ["/abc", "/b", "/c", "/d"].into_iter().enumerate() {
+            _ = router.get_or_insert_full_with(PathPattern::new(pattern), || id);
+        }
+        _ = router.get_or_insert_full_with(PathPattern::new_with_opts("/api", folded), || 4);
+        let found = |text| {
+            router
+                .match_full(PathRef::from_raw_str(text))
+                .map(|found| *found.value())
+        };
+        assert_eq!(found("/abc"), Some(0));
+        assert_eq!(found("/a%62c"), Some(0));
+        assert_eq!(found("/ABC"), None);
+        assert_eq!(found("/API"), Some(4));
+        assert_eq!(found("/%41pi"), Some(4));
+        assert_eq!(found("/apis"), None);
     }
 
     #[test]

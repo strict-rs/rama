@@ -217,6 +217,7 @@ impl<B: StreamingBody<Data = Bytes>> BodyCollection<B> {
                     self.finished = true;
                     return Poll::Ready(Err(CollectionIssue::Stream(error)));
                 }
+                // The limit counts payload bytes. Each nonempty frame also keeps its own buffer.
                 Some(Ok(frame)) => match frame.into_data() {
                     Ok(mut bytes) => {
                         if let Some(limit) = self.limit

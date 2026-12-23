@@ -1,34 +1,24 @@
+use crate::{
+    address::{Domain, HostWithPort, SocketAddress},
+    client::ConnectionError,
+    transport::TransportProtocol,
+};
 use std::{
     future::Future,
     net::{IpAddr, SocketAddr},
 };
 
-use crate::{
-    address::{Domain, HostWithPort},
-    client::ConnectionError,
-    transport::TransportProtocol,
-};
-
 use rama_core::{
     error::{BoxError, BoxErrorExt as _, ErrorExt as _, ErrorList},
-    extensions::Extensions,
-    futures::{Stream, stream::BoxStream},
+    extensions::{Extension, Extensions},
+    futures::{Stream, StreamExt as _, future::Either, stream::BoxStream},
 };
-use rama_macros::Extension;
-
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Extension)]
-#[extension(tags(net))]
-/// Target [`HostWithPort`] which if found in extensions
-/// is to be used by a connector such as a TCPConnector instead
-/// of the requested address, unless a proxy is requested in
-/// which case a proxy is to be used instead.
-pub struct ConnectorTarget(pub HostWithPort);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Extension)]
 #[extension(tags(net))]
 /// Transport protocol a connector must use for the selected route.
 ///
-/// Routing middleware can use this alongside [`ConnectorTarget`] when the
+/// Routing middleware can use this alongside [`ConnectorTarget`](crate::client::ConnectorTarget) when the
 /// physical route's transport differs from the requested destination.
 pub struct ConnectorTransportProtocol(pub TransportProtocol);
 
@@ -37,10 +27,7 @@ pub struct ConnectorTransportProtocol(pub TransportProtocol);
 /// This is the abstraction boundary between resolving a target and
 /// connecting to it. An upstream connector (e.g. the `rama-dns` address
 /// resolver) stamps a [`ConnectorTargetStream`] into the [`Extensions`], and a
-/// transport connector consumes it: dialing (and optionally racing) the
-/// yielded addresses. The transport stays resolver-agnostic: it only ever sees
-/// a stream of [`IpAddr`]s, never a DNS resolver. It combines each address with
-/// the current connector target's port immediately before dialing.
+/// transport connector consumes it using the target's port.
 pub trait AddressCandidates: Send + Sync + 'static {
     /// Return the domain these candidates resolve.
     ///
@@ -53,12 +40,30 @@ pub trait AddressCandidates: Send + Sync + 'static {
     fn stream<'a>(&'a self, extensions: &'a Extensions) -> BoxStream<'a, Result<IpAddr, BoxError>>;
 }
 
+/// A lazy source of native connection candidates. Candidate ports are ignored.
+pub trait EndpointCandidates: Send + Sync + 'static {
+    /// Return the domain these candidates resolve.
+    fn domain(&self) -> &Domain;
+
+    /// Stream candidates for the supplied port in connection-attempt order.
+    fn endpoints<'a>(
+        &'a self,
+        extensions: &'a Extensions,
+        port: u16,
+    ) -> BoxStream<'a, Result<SocketAddress, BoxError>>;
+}
+
+enum CandidateSource {
+    Ip(Box<dyn AddressCandidates>),
+    Endpoint(Box<dyn EndpointCandidates>),
+}
+
 #[derive(Extension)]
 #[extension(tags(net))]
-/// [`Extensions`] carrier for an [`AddressCandidates`] source.
+/// [`Extensions`] carrier for lazy IP or native endpoint candidates.
 pub struct ConnectorTargetStream {
     target: HostWithPort,
-    candidates: Box<dyn AddressCandidates>,
+    candidates: CandidateSource,
 }
 
 impl ConnectorTargetStream {
@@ -67,7 +72,7 @@ impl ConnectorTargetStream {
     pub fn new(target: HostWithPort, candidates: impl AddressCandidates) -> Self {
         Self {
             target,
-            candidates: Box::new(candidates),
+            candidates: CandidateSource::Ip(Box::new(candidates)),
         }
     }
 
@@ -88,10 +93,22 @@ impl ConnectorTargetStream {
                 .is_ok_and(|domain| domain.as_ref() == self.domain())
     }
 
+    /// Bind a native address source to the complete physical connection target.
+    #[must_use]
+    pub fn new_endpoints(target: HostWithPort, candidates: impl EndpointCandidates) -> Self {
+        Self {
+            target,
+            candidates: CandidateSource::Endpoint(Box::new(candidates)),
+        }
+    }
+
     /// Return the domain these candidates resolve.
     #[must_use]
     pub fn domain(&self) -> &Domain {
-        self.candidates.domain()
+        match &self.candidates {
+            CandidateSource::Ip(source) => source.domain(),
+            CandidateSource::Endpoint(source) => source.domain(),
+        }
     }
 
     /// Stream the candidate addresses (see [`AddressCandidates::stream`]).
@@ -99,7 +116,30 @@ impl ConnectorTargetStream {
         &'a self,
         extensions: &'a Extensions,
     ) -> BoxStream<'a, Result<IpAddr, BoxError>> {
-        self.candidates.stream(extensions)
+        match &self.candidates {
+            CandidateSource::Ip(source) => source.stream(extensions),
+            CandidateSource::Endpoint(source) => source
+                .endpoints(extensions, self.target.port)
+                .map(|result| result.map(|address| address.ip_addr()))
+                .boxed(),
+        }
+    }
+
+    /// Stream the candidates with their native fields intact.
+    pub fn endpoints<'a>(
+        &'a self,
+        extensions: &'a Extensions,
+    ) -> impl Stream<Item = Result<SocketAddress, BoxError>> + Send + 'a {
+        match &self.candidates {
+            CandidateSource::Ip(source) => Either::Left(
+                source
+                    .stream(extensions)
+                    .map(|result| result.map(|ip| SocketAddress::new(ip, self.target.port))),
+            ),
+            CandidateSource::Endpoint(source) => {
+                Either::Right(source.endpoints(extensions, self.target.port))
+            }
+        }
     }
 }
 
@@ -219,11 +259,110 @@ fn diagnostics(
 
 #[cfg(test)]
 mod tests {
-    use super::*;
-    use crate::client::ConnectionErrorKind;
     use std::time::Duration;
 
     use rama_core::{error::CauseExt as _, futures::stream};
+
+    use super::*;
+    use crate::{
+        address::SocketAddressV6,
+        client::{ConnectionErrorKind, ConnectorTarget},
+    };
+    use std::borrow::Cow;
+
+    #[test]
+    fn a_connector_target_parses_ip_literals_as_sockets_and_names_as_authorities() {
+        for (text, zone) in [
+            ("127.0.0.1:443", 0),
+            ("[2001:db8::1]:443", 0),
+            ("[fe80::1%3]:443", 3),
+        ] {
+            let target: ConnectorTarget = text.parse().unwrap();
+            let ConnectorTarget::Socket(address) = target else {
+                panic!("{text} is a socket address");
+            };
+            assert_eq!(address.port(), 443);
+            assert_eq!(address.scope_id(), zone, "{text}");
+            assert_eq!(target.to_string(), text);
+        }
+        for text in ["example.com:443", "1e100.net:443", "localhost:8080"] {
+            let target: ConnectorTarget = text.parse().unwrap();
+            assert!(matches!(target, ConnectorTarget::Authority(_)), "{text}");
+            assert_eq!(
+                target.domain().unwrap().as_str(),
+                text.split(':').next().unwrap()
+            );
+            assert!(target.ip_addr().is_none());
+            assert!(target.socket_address().is_none());
+            assert_eq!(target.to_string(), text);
+        }
+        let future: ConnectorTarget = "[v1.example]:443".parse().unwrap();
+        assert!(matches!(future, ConnectorTarget::Authority(_)));
+        assert_eq!(future.to_string(), "[v1.example]:443");
+        for text in [
+            "",
+            "example.com",
+            "[fe80::1%3]",
+            "[fe80::1%]:443",
+            "256.0.0.1:443x",
+        ] {
+            ConnectorTarget::try_from(text).unwrap_err();
+        }
+    }
+
+    #[test]
+    fn a_connector_target_answers_for_both_forms_without_matching_on_them() {
+        let zoned: SocketAddress = "[fe80::1%3]:8443".parse().unwrap();
+        let socket = ConnectorTarget::from(zoned);
+        assert_eq!(socket.port(), 8443);
+        assert_eq!(socket.ip_addr(), Some(zoned.ip_addr()));
+        assert!(socket.domain().is_none());
+        assert!(socket.socket_address().unwrap().eq_exact(&zoned));
+        // The authority view names the IP and port; it has no place for a zone.
+        assert_eq!(socket.as_authority().to_string(), "[fe80::1]:8443");
+        assert_eq!(socket.host().to_string(), "fe80::1");
+        assert!(matches!(socket.as_authority(), Cow::Owned(_)));
+
+        let literal = ConnectorTarget::from(HostWithPort::local_ipv4(80));
+        assert!(matches!(literal.as_authority(), Cow::Borrowed(_)));
+        assert_eq!(
+            literal.socket_address(),
+            Some(SocketAddress::local_ipv4(80))
+        );
+        assert_eq!(literal.with_port(81).port(), 81);
+        assert_eq!(socket.with_port(81).socket_address().unwrap().scope_id(), 3);
+
+        let name = ConnectorTarget::from(HostWithPort::example_domain_https());
+        assert_eq!(name.ip_addr(), None);
+        assert_eq!(name.into_authority(), HostWithPort::example_domain_https());
+    }
+
+    #[test]
+    fn the_canonical_form_identifies_one_endpoint_however_it_was_given() {
+        let literal = ConnectorTarget::from(HostWithPort::local_ipv4(443));
+        let socket = ConnectorTarget::from(SocketAddress::local_ipv4(443));
+        let mapped: ConnectorTarget = "[::ffff:127.0.0.1]:443".parse().unwrap();
+        let mapped_literal = ConnectorTarget::from(HostWithPort::from(
+            "[::ffff:127.0.0.1]:443".parse::<SocketAddress>().unwrap(),
+        ));
+        assert_ne!(literal, socket);
+        assert_eq!(literal.canonicalize(), socket);
+        assert_eq!(mapped.canonicalize(), socket);
+        assert_eq!(mapped_literal.clone().canonicalize(), socket);
+        assert_eq!(mapped_literal.canonicalize().canonicalize(), socket);
+
+        let on_link = |zone| {
+            ConnectorTarget::from(SocketAddress::from(SocketAddressV6::new(
+                "fe80::1".parse().unwrap(),
+                443,
+                0,
+                zone,
+            )))
+        };
+        assert_ne!(on_link(3).canonicalize(), on_link(4).canonicalize());
+        let name = ConnectorTarget::from(HostWithPort::example_domain_https());
+        assert_eq!(name.clone().canonicalize(), name);
+    }
 
     fn addr(port: u16) -> SocketAddr {
         SocketAddr::from(([127, 0, 0, 1], port))

@@ -6,6 +6,7 @@ use super::super::super::{
     StorageAuthLayer,
     collection::CollectionLayer,
     data::{self, DataSource},
+    plaintext,
     state::State,
 };
 use super::super::Storage;
@@ -101,7 +102,13 @@ fn only_explicit_report_and_api_flows_prepare_observations() {
         (Method::GET, "/report?other=h3_probe", true),
         (Method::GET, "/consent", false),
         (Method::GET, "/assets/script.js", false),
-        (Method::POST, "/report", false),
+        (Method::POST, "/report", true),
+        (Method::PUT, "/report", true),
+        (Method::DELETE, "/report", true),
+        (Method::PATCH, "/report", true),
+        (Method::HEAD, "/report", true),
+        (Method::OPTIONS, "/report", true),
+        (Method::TRACE, "/report", false),
         (Method::POST, "/api/fetch/number/1", true),
         (Method::GET, "/api/fetch/number/1", false),
         (Method::POST, "/api/xml/number/1", true),
@@ -416,6 +423,19 @@ async fn answered_subresources_are_submitted_with_their_fetch_metadata() {
     assert_eq!(queue.counts().confirmed, 2);
 }
 
+#[test]
+fn platform_hint_fills_only_missing_compatible_identity() {
+    let android = Uri::parse("/report?rama-fp-site=token&rama-fp-platform=android").unwrap();
+    let bare = collector::profile_key("okhttp/5.3.2").unwrap();
+    assert_eq!(platform_hint(&android, &bare), Some(PlatformKind::Android));
+    let ios = collector::profile_key("Example/1 (iOS 18) Alamofire/5.11").unwrap();
+    assert_eq!(platform_hint(&android, &ios), None);
+    let desktop = collector::profile_key("Desktop").unwrap();
+    assert_eq!(platform_hint(&android, &desktop), None);
+    let invalid = Uri::parse("/report?rama-fp-platform=unknown").unwrap();
+    assert_eq!(platform_hint(&invalid, &bare), None);
+}
+
 #[tokio::test]
 async fn real_auth_layer_runs_after_safe_capture_and_each_intent_submits_once() {
     let (queue, receiver) = queue(2);
@@ -430,7 +450,16 @@ async fn real_auth_layer_runs_after_safe_capture_and_each_intent_submits_once() 
     );
     let connection = Extensions::new();
     connection.insert(CollectionLease::default());
-    let mut input = request("/report");
+    let token = plaintext::test_grant("private-canary", "fp.example");
+    let mut input = request(&format!(
+        "/report?rama-fp-http={token}&rama-fp-platform=android"
+    ));
+    input
+        .headers_mut()
+        .insert("host", HeaderValue::from_static("fp.example"));
+    input
+        .headers_mut()
+        .insert(USER_AGENT, HeaderValue::from_static("okhttp/5.3.2"));
     input.extensions().insert(Ingress(connection));
     input.headers_mut().append(
         COOKIE,
@@ -479,6 +508,10 @@ async fn real_auth_layer_runs_after_safe_capture_and_each_intent_submits_once() 
     let records = records.lock();
     assert_eq!(records.len(), 2);
     assert!(records.iter().all(|(record, _)| record.authorized));
+    for (_, capture) in records.iter() {
+        assert_eq!(capture.profile.platform, Some(PlatformKind::Android));
+        assert_eq!(capture.profile.device, Some(PlatformKind::Android.device()));
+    }
     assert_eq!(records[0].0.observation.sequence, 1);
     assert_eq!(records[1].0.observation.sequence, 2);
     assert_eq!(records[0].1.joint.level, CaptureLevel::Connection);
@@ -617,7 +650,9 @@ async fn shared_connection_never_crosses_profiles_and_each_partition_collects_it
             }));
         let connection = Extensions::new();
         connection.insert(CollectionLease::default());
-        let first = service.serve(h2_request(&connection)).await.unwrap();
+        let mut public = h2_request(&connection);
+        *public.uri_mut() = Uri::parse("/report?rama-fp-platform=android").unwrap();
+        let first = service.serve(public).await.unwrap();
         let mut input = h2_request(&connection);
         if change_profile {
             input
@@ -654,6 +689,11 @@ async fn shared_connection_never_crosses_profiles_and_each_partition_collects_it
         .await
         .unwrap();
         let records = records.lock();
+        assert!(
+            records
+                .iter()
+                .all(|(_, capture)| capture.profile.platform.is_none())
+        );
         assert!(
             records
                 .iter()
@@ -1245,7 +1285,8 @@ async fn storage_auth_rejects_empty_or_incorrect_cookies() {
         .into_layer(service_fn(|request: Request<()>| async {
             Ok::<_, Infallible>(request)
         }));
-        let mut input = request("/report");
+        let mut input = Request::builder().uri("/report").body(()).unwrap();
+        input.extensions().insert(SecureTransport::default());
         input.headers_mut().insert(
             COOKIE,
             HeaderValue::try_from(format!("rama-storage-auth={supplied}")).unwrap(),

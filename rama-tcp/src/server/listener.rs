@@ -373,8 +373,8 @@ impl TcpListener {
                             let span = trace_root_span!(
                                 "tcp::serve_graceful",
                                 otel.kind = "server",
-                                network.local.port = trace_local_addr.port,
-                                network.local.address = %trace_local_addr.ip_addr,
+                                network.local.port = trace_local_addr.port(),
+                                network.local.address = %trace_local_addr.ip_addr(),
                                 network.peer.port = %peer_addr.port(),
                                 network.peer.address = %peer_addr.ip(),
                                 network.protocol.name = "tcp",
@@ -383,8 +383,10 @@ impl TcpListener {
                             attach_scope(socket.extensions(), &scope);
 
                             // Ended at the hard phase, whatever the service does by then.
+                            // Boxed in the task: spawning moves the task future several
+                            // times, which then copies a pointer, not the service's state.
                             scope.spawn_task(async move {
-                                _ = service.serve(socket).await;
+                                _ = Box::pin(service.serve(socket)).await;
                             }.instrument(span));
                         }
                         Err(err) => match accept_backoff.on_error(&err) {

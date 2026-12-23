@@ -1,7 +1,7 @@
 use std::{
     collections::{BTreeMap, VecDeque},
     convert::Infallible,
-    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr},
     num::NonZeroU32,
     sync::{
         Arc,
@@ -15,36 +15,14 @@ use rama_net::{
     socket::SocketOptions,
 };
 use rama_udp::{
-    DatagramError, DatagramMetadata, DatagramSenderExt as _, DatagramSocket as _,
-    DatagramSocketExt as _, SendDatagram, UdpPacketSocket, UdpSocketConfig, UdpSocketFactory,
+    DatagramError, DatagramMetadata, DatagramSocket, DatagramSocketExt as _, SendDatagram,
+    UdpPacketSocket, UdpSocketConfig, UdpSocketFactory,
 };
 use rama_utils::octets::kib;
 
 use crate::{Datagram, UdpFlow, UdpFlowSender, tproxy::TransparentProxyFlowMeta};
 
-/// What a handler's [`FlowAction::Passthrough`](super::FlowAction::Passthrough) does to a UDP
-/// flow.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum UdpPassthrough {
-    /// Intercept the flow and relay its datagrams untouched through one egress socket that
-    /// stands in for the app's socket. This is the default.
-    ///
-    /// Datagrams are accepted only from addresses the app has sent to on that flow.
-    ///
-    /// Such a flow counts toward the live-flow caps, holds one egress socket, and its
-    /// datagrams cross the provider, so DNS and other passed-through UDP depend on the
-    /// provider staying healthy.
-    #[default]
-    Relay,
-    /// Decline the flow to the kernel.
-    ///
-    /// The kernel then replays the flow's buffered datagrams, which can panic it on some
-    /// hardware and macOS versions; see
-    /// [UDP flows: what refusing or closing does to the app](crate::tproxy#udp-flows-what-refusing-or-closing-does-to-the-app).
-    Decline,
-}
-
-/// Datagrams the [`UdpPassthrough::Relay`] relay dropped, per cause.
+/// Datagrams the [`super::FlowAction::Relay`] relay dropped, per cause.
 ///
 /// Replies dropped on their way to the app are counted by the Apple provider's write pump.
 #[derive(Clone, Copy, Debug, Default)]
@@ -83,17 +61,17 @@ pub(super) const SOLICITED_PEERS: usize = 1024;
 /// opens the flow to every source, as such a socket is.
 #[derive(Debug, Default)]
 pub(super) struct SolicitedPeers {
-    last_send: BTreeMap<IpAddr, u64>,
+    last_send: BTreeMap<SocketAddress, u64>,
     /// Sends in order; an entry is stale once its address was sent to again.
-    order: VecDeque<(IpAddr, u64)>,
+    order: VecDeque<(SocketAddress, u64)>,
     sends: u64,
     any_source: bool,
 }
 
 impl SolicitedPeers {
     /// Note a send to `destination`, a canonical address.
-    pub(super) fn record(&mut self, destination: IpAddr) {
-        let group = match destination {
+    pub(super) fn record(&mut self, destination: SocketAddress) {
+        let group = match destination.ip_addr() {
             IpAddr::V4(ip) => ip.is_multicast() || ip.is_broadcast(),
             IpAddr::V6(ip) => ip.is_multicast(),
         };
@@ -101,6 +79,7 @@ impl SolicitedPeers {
             self.any_source = true;
             return;
         }
+        let destination = destination.with_port(0);
         self.sends += 1;
         self.last_send.insert(destination, self.sends);
         self.order.push_back((destination, self.sends));
@@ -121,8 +100,8 @@ impl SolicitedPeers {
     }
 
     /// Whether a datagram from `source`, a canonical address, may reach the app.
-    pub(super) fn accepts(&self, source: IpAddr) -> bool {
-        self.any_source || self.last_send.contains_key(&source)
+    pub(super) fn accepts(&self, source: SocketAddress) -> bool {
+        self.any_source || self.last_send.contains_key(&source.with_port(0))
     }
 }
 
@@ -133,7 +112,7 @@ enum Event {
 }
 
 /// The relay serving a UDP flow whose handler verdict is
-/// [`FlowAction::Passthrough`](super::FlowAction::Passthrough).
+/// [`FlowAction::Relay`](super::FlowAction::Relay).
 ///
 /// One unconnected egress socket per flow mirrors the app's socket: each datagram goes to its
 /// own destination from the same source port, and datagrams are accepted only from addresses
@@ -194,7 +173,7 @@ impl UdpPassthroughRelay {
         fallback: Option<SocketAddress>,
     ) {
         let mut to_network = egress.create_sender();
-        let mut to_app = UdpFlowSender::for_flow(flow);
+        let to_app = UdpFlowSender::for_flow(flow);
         let mut solicited = SolicitedPeers::default();
         let mut buffer = vec![0; RECEIVE_BUFFER_BYTES];
         loop {
@@ -206,7 +185,7 @@ impl UdpPassthroughRelay {
             match event {
                 Event::App(None) => return,
                 Event::App(Some(datagram)) => {
-                    let Some(destination) = datagram.peer.map(SocketAddress::from).or(fallback)
+                    let Some(destination) = datagram.peer.map(SocketAddress::from_std).or(fallback)
                     else {
                         self.drops.no_destination.fetch_add(1, Ordering::Relaxed);
                         tracing::trace!(
@@ -215,11 +194,11 @@ impl UdpPassthroughRelay {
                         continue;
                     };
                     let destination = destination.into_canonical_ip_addr();
-                    solicited.record(destination.ip_addr);
-                    match to_network
-                        .send(SendDatagram::new(destination, &datagram.payload))
-                        .await
-                    {
+                    let (destination, sent) = to_network
+                        .send_resolved(SendDatagram::new(destination, &datagram.payload))
+                        .await;
+                    solicited.record(destination);
+                    match sent {
                         Ok(()) => {}
                         Err(DatagramError::Closed) => return,
                         Err(error) => {
@@ -241,7 +220,7 @@ impl UdpPassthroughRelay {
                         continue;
                     }
                     let peer = metadata.peer.into_canonical_ip_addr();
-                    if !solicited.accepts(peer.ip_addr) {
+                    if !solicited.accepts(peer) {
                         let datagrams = u64::try_from(metadata.segment_count()).unwrap_or(u64::MAX);
                         self.drops
                             .unsolicited
@@ -250,11 +229,7 @@ impl UdpPassthroughRelay {
                         continue;
                     }
                     for payload in metadata.segments(&buffer[..metadata.len]) {
-                        let reply = SendDatagram::new(to_app.app(), payload)
-                            .with_source_ip(peer.ip_addr)
-                            .with_source_port(peer.port)
-                            .maybe_with_source_interface(metadata.interface_index);
-                        if let Err(error) = to_app.send(reply).await {
+                        if let Err(error) = to_app.send_reply(payload, peer) {
                             tracing::trace!(%error, %peer, "udp passthrough relay: reply not attributable");
                         }
                     }
@@ -275,11 +250,7 @@ impl Service<UdpFlow> for UdpPassthroughRelay {
             .and_then(TransparentProxyFlowMeta::bound_interface_index);
         let fallback = meta
             .as_deref()
-            .and_then(|meta| meta.remote_endpoint.as_ref())
-            .and_then(|endpoint| {
-                let ip = endpoint.host.try_as_ip().ok()?;
-                Some(SocketAddress::from(SocketAddr::new(ip, endpoint.port)))
-            });
+            .and_then(TransparentProxyFlowMeta::remote_socket_address);
         let mut egress = match Self::bind(interface_index).await {
             Ok(egress) => egress,
             Err(error) => {

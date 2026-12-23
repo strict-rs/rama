@@ -11,10 +11,12 @@ use rama::{
         HeaderMap, Method, Request, Version,
         header::{ACCESS_CONTROL_REQUEST_METHOD, USER_AGENT},
         headers::{HeaderMapExt as _, SecFetchDest, SecFetchMode, SecPurpose},
+        matcher::MethodMatcher,
         proto::h3::observation::H3RequestObservation,
     },
     layer::Layer,
     net::uri::Uri,
+    ua::PlatformKind,
     ua::profile::{
         capture::{
             joint::{CapturedSlot, CapturedSlotKind, JointCaptureLimits},
@@ -22,7 +24,11 @@ use rama::{
             runtime::RuntimeProfileCapture,
         },
         format::canonical::ProfileDataError,
-        model::{identity::FlowKey, js::JsProfileWebApis, ua::UserAgentSourceInfo},
+        model::{
+            identity::{FlowKey, ProfileKey},
+            js::JsProfileWebApis,
+            ua::UserAgentSourceInfo,
+        },
     },
 };
 use tokio::{
@@ -32,7 +38,7 @@ use tokio::{
 
 use super::{
     super::{
-        StorageAuthorized,
+        REPORT_METHODS, StorageAuthorized,
         collection::{CollectionClaim, CollectionLease, CollectionOwner, ConnectionHandover},
         data::{self, Http3Info, Initiator},
     },
@@ -40,6 +46,8 @@ use super::{
     startup::current_day,
     worker::{CollectionQueue, CollectionReservation},
 };
+
+mod app;
 
 const PREPARATION_TIMEOUT: Duration = Duration::from_secs(5);
 
@@ -84,6 +92,8 @@ struct PreparedRequest {
     reservation: CollectionReservation,
     day: u32,
     request: ProfileCapture,
+    platform_hint: Option<PlatformKind>,
+    probe: bool,
     timer: Option<PreparationTimer>,
 }
 
@@ -94,6 +104,23 @@ impl Drop for PreparationTimer {
     fn drop(&mut self) {
         self.0.abort();
     }
+}
+
+fn platform_hint(uri: &Uri, profile: &ProfileKey) -> Option<PlatformKind> {
+    #[derive(serde::Deserialize)]
+    struct Hint {
+        #[serde(rename = "rama-fp-platform")]
+        platform: PlatformKind,
+    }
+
+    if profile.platform.is_some() || uri.query().is_none() {
+        return None;
+    }
+    let hint = uri.query_params::<Hint>().ok()?.platform;
+    profile
+        .device
+        .is_none_or(|device| device == hint.device())
+        .then_some(hint)
 }
 
 fn is_protocol_probe(uri: &Uri) -> bool {
@@ -141,22 +168,20 @@ fn is_subresource(method: &Method, uri: &Uri, headers: &HeaderMap) -> bool {
 
 fn initiator(method: &Method, uri: &Uri, headers: &HeaderMap) -> Option<Initiator> {
     let path = uri.path()?.as_encoded_str();
-    if method == Method::GET
-        && (path == "/report" || path == "/landing")
-        && !is_protocol_probe(uri)
-        && !is_speculative(headers)
-    {
-        Some(Initiator::Navigator)
-    } else if method == Method::POST && path.starts_with("/api/fetch/number/") {
-        Some(Initiator::Fetch)
-    } else if method == Method::POST && path.starts_with("/api/xml/number/") {
-        Some(Initiator::XMLHttpRequest)
-    } else if (method == Method::GET || method == Method::POST) && path == "/form" {
-        Some(Initiator::Form)
-    } else if (method == Method::GET || method == Method::CONNECT) && path == "/api/ws" {
-        Some(Initiator::Ws)
-    } else {
-        None
+    let navigation =
+        || (!is_protocol_probe(uri) && !is_speculative(headers)).then_some(Initiator::Navigator);
+    match path.as_ref() {
+        "/report" if REPORT_METHODS.contains(MethodMatcher::try_from(method).ok()?) => navigation(),
+        "/landing" if method == Method::GET => navigation(),
+        "/form" if matches!(*method, Method::GET | Method::POST) => Some(Initiator::Form),
+        "/api/ws" if matches!(*method, Method::GET | Method::CONNECT) => Some(Initiator::Ws),
+        path if method == Method::POST && path.starts_with("/api/fetch/number/") => {
+            Some(Initiator::Fetch)
+        }
+        path if method == Method::POST && path.starts_with("/api/xml/number/") => {
+            Some(Initiator::XMLHttpRequest)
+        }
+        _ => None,
     }
 }
 
@@ -212,6 +237,8 @@ where
                     let intent = Arc::new(CaptureIntent(Mutex::new(Some(PreparedRequest {
                         reservation,
                         day,
+                        probe: app::is_primary(request.uri()),
+                        platform_hint: platform_hint(request.uri(), &captured.profile),
                         request: captured,
                         timer: None,
                     }))));
@@ -320,15 +347,28 @@ pub(super) fn submit(ext: &Extensions, h3: Option<&Http3Info>) {
     let PreparedRequest {
         reservation,
         day,
-        request,
+        mut request,
+        platform_hint,
+        probe,
         timer: _timer,
     } = prepared;
+    // Authentication runs after safe preparation. Bind the hint before
+    // deriving the shared identity for both connection and request.
+    let authorized = ext.contains::<StorageAuthorized>();
+    if authorized && let Some(platform) = platform_hint {
+        request.profile.platform = Some(platform);
+        request.profile.device = Some(platform.device());
+    }
+    if authorized && probe && !app::bind(&mut request.profile) {
+        reservation.reject_capture();
+        return;
+    }
     let owner = match request
         .profile
         .canonical(JointCaptureLimits::default().value_bytes)
     {
         Ok(profile) => CollectionOwner {
-            authorized: ext.contains::<StorageAuthorized>(),
+            authorized,
             profile: profile.id,
         },
         Err(_error) => {

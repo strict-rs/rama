@@ -35,6 +35,15 @@ fn hardened_runtime_without_executable_memory_entitlements() {
         assert_eq!(result, 0);
         assert_ne!(status & 0x0001_0000, 0, "CS_RUNTIME must be set");
 
+        #[cfg(feature = "js-cranelift")]
+        assert_eq!(
+            rama_js::JsRuntime::builder()
+                .with_backend(rama_js::JsBackend::Cranelift)
+                .warm_up()
+                .unwrap_err()
+                .kind(),
+            rama_js::JsErrorKind::Setup
+        );
         let error = rama_js::JsRuntime::warm_up().unwrap_err();
         assert_eq!(error.kind(), rama_js::JsErrorKind::Setup);
         assert!(
@@ -44,6 +53,7 @@ fn hardened_runtime_without_executable_memory_entitlements() {
         );
         #[cfg(feature = "js-interpreter")]
         {
+            eprintln!("warming the hardened interpreter");
             let blueprint =
                 rama_js::JsRuntime::builder().with_backend(rama_js::JsBackend::Interpreter);
             #[cfg(feature = "js-disk-cache")]
@@ -56,6 +66,7 @@ fn hardened_runtime_without_executable_memory_entitlements() {
                 .enable_all()
                 .build()
                 .unwrap();
+            eprintln!("checking the representative PAC script");
             scope.block_on(async {
                 let resolver = rama_pac::PacResolver::builder()
                     .with_backend(rama_js::JsBackend::Interpreter)
@@ -78,6 +89,7 @@ fn hardened_runtime_without_executable_memory_entitlements() {
                 .with_execution_time_limit(std::time::Duration::from_millis(100))
                 .build()
                 .unwrap();
+            eprintln!("checking the interpreter execution deadline");
             let error = runtime.exec("while (true) {}").unwrap_err();
             assert_eq!(error.kind(), rama_js::JsErrorKind::LimitExceeded);
             assert!(runtime.is_poisoned());
@@ -132,7 +144,9 @@ fn hardened_runtime_without_executable_memory_entitlements() {
             .stderr(Stdio::piped())
             .spawn()
             .unwrap();
-        let deadline = Instant::now() + Duration::from_secs(90);
+        // This bounds the entire signed process, including cold interpreter
+        // compilation on Intel. The script itself has its own 100 ms limit.
+        let deadline = Instant::now() + Duration::from_mins(3);
         let mut timed_out = false;
         while child.try_wait().unwrap().is_none() {
             if Instant::now() >= deadline {

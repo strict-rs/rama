@@ -9,7 +9,7 @@ use std::sync::Arc;
 use crate::{
     address::{ProxyAddress, ProxyProtocol},
     client::{
-        ConnectRequest, ConnectionError, ConnectionErrorKind, ConnectorService, ConnectorTarget,
+        ConnectRequest, ConnectionError, ConnectionErrorKind, ConnectorService,
         ConnectorTransportProtocol, EstablishedClientConnection, EstablishedProxyRoute, ProxyRoute,
         pool::PoolPartition,
     },
@@ -29,7 +29,7 @@ pub use extensions::{ProxyConnectionExtensions, ProxyConnectionExtensionsTransfe
 /// own writes stay local.
 ///
 /// The origin's connection facts, such as its [`TargetHttpVersion`], do not carry over:
-/// this request writes its own [`ConnectorTarget`] and [`ConnectorTransportProtocol`], and
+/// this request writes its own [`ConnectorTarget`](crate::client::ConnectorTarget) and [`ConnectorTransportProtocol`], and
 /// a direct [`ProxyRoute`] unless the bag routes this hop through another proxy. An HTTP proxy whose address names no version negotiates one,
 /// whatever the origin request asks.
 ///
@@ -56,7 +56,7 @@ pub fn proxy_request(proxy: &ProxyAddress, origin: &Extensions) -> ConnectReques
     if !routed_by_bag {
         extensions.insert(ProxyRoute::Direct);
     }
-    extensions.insert(ConnectorTarget(proxy.address.clone()));
+    extensions.insert(proxy.address.clone());
     extensions.insert(ConnectorTransportProtocol(transport_protocol));
     if let Some(version) = version {
         extensions.insert(TargetHttpVersion(version));
@@ -71,7 +71,7 @@ pub fn proxy_request(proxy: &ProxyAddress, origin: &Extensions) -> ConnectReques
         extensions.insert(partition);
     }
 
-    ConnectRequest::new_with_extensions(proxy.address.clone(), extensions)
+    ConnectRequest::new_with_extensions(proxy.address.as_authority().into_owned(), extensions)
         .maybe_with_application_protocol(proxy.protocol.as_protocol())
         .with_transport_protocol(transport_protocol)
 }
@@ -95,7 +95,7 @@ impl ProxyLeg {
         let mut next: Option<Self> = None;
         loop {
             let level = next.as_ref().unwrap_or(self);
-            let Some(hop) = level
+            let Some(mut hop) = level
                 .extensions()
                 .get_ref::<ProxyRoute>()
                 .and_then(ProxyRoute::proxy_address)
@@ -104,6 +104,7 @@ impl ProxyLeg {
                 return hops.into();
             };
             next = Some(Self::new(&hop, level.extensions()));
+            hop.address = hop.address.canonicalize();
             hops.push(hop);
         }
     }
@@ -174,9 +175,7 @@ where
                         .extensions()
                         .get_ref::<EstablishedProxyRoute>()
                         .and_then(EstablishedProxyRoute::proxy_address);
-                    if taken.is_none_or(|taken| {
-                        taken.address != hop.address || taken.protocol != hop.protocol
-                    }) {
+                    if !hop.matches_reached_endpoint(taken) {
                         return Err(ConnectionError::local(
                             BoxError::from_static_str(
                                 "connection to proxy did not go through the proxy it was routed through",
@@ -271,7 +270,8 @@ mod tests {
     use crate::{
         ConnectorTargetInputExt as _, ConnectorTransportProtocolInputExt as _, Protocol,
         ProtocolInputExt as _, TargetHttpVersionInputExt as _, TransportProtocolInputExt as _,
-        address::HostWithPort, client::pool::ReuseKey,
+        address::{HostWithPort, SocketAddress, SocketAddressV6},
+        client::{ConnectorTarget, pool::ReuseKey},
     };
     use rama_core::{
         extensions::{Extension, ExtensionsRef},
@@ -351,6 +351,42 @@ mod tests {
     }
 
     #[test]
+    fn a_nested_proxy_request_keeps_each_hops_own_native_target() {
+        let native_leg = |scope_id| {
+            let address = SocketAddress::from(SocketAddressV6::new(
+                "fe80::1".parse().unwrap(),
+                8080,
+                7,
+                scope_id,
+            ));
+            let mut leg = hop("proxy.example");
+            leg.address = ConnectorTarget::Socket(address);
+            (leg, address)
+        };
+        let (first, first_target) = native_leg(3);
+        let (next, next_target) = native_leg(4);
+        let origin = Extensions::new();
+        let bag = Extensions::new();
+        bag.insert(ProxyRoute::Proxy(next));
+        origin.insert(ProxyConnectionExtensions(bag));
+        origin.insert(ConnectorTarget::Socket("[fe80::1%5]:8080".parse().unwrap()));
+
+        let outbound = proxy_request(&first, &origin);
+        let hop = outbound
+            .extensions
+            .get_ref::<ProxyRoute>()
+            .unwrap()
+            .proxy_address()
+            .unwrap();
+        let nested = proxy_request(hop, &outbound.extensions);
+        for (request, expected) in [(outbound, first_target), (nested, next_target)] {
+            let selected = request.connector_target().unwrap();
+            assert!(selected.socket_address().unwrap().eq_exact(&expected));
+            assert_eq!(selected.to_string(), expected.to_string());
+        }
+    }
+
+    #[test]
     fn the_connection_to_a_proxy_is_direct() {
         let origin = Extensions::new();
         origin.insert(ProxyRoute::Proxy(socks_proxy()));
@@ -367,7 +403,7 @@ mod tests {
         let proxy = socks_proxy();
         let request = proxy_request(&proxy, &Extensions::new());
 
-        assert_eq!(request.authority, proxy.address);
+        assert_eq!(request.authority, *proxy.address.as_authority());
         assert_eq!(request.protocol(), Some(&Protocol::SOCKS5));
         assert_eq!(request.transport_protocol(), Some(TransportProtocol::Tcp));
     }
@@ -454,7 +490,7 @@ mod tests {
     fn origin_connector_overrides_do_not_decide_how_the_proxy_is_dialed() {
         let proxy: ProxyAddress = "http://proxy.example:8080".parse().unwrap();
         let origin = Extensions::new();
-        origin.insert(ConnectorTarget(
+        origin.insert(ConnectorTarget::Authority(
             HostWithPort::try_from("alternative.example:8443").unwrap(),
         ));
         origin.insert(ConnectorTransportProtocol(TransportProtocol::Udp));
@@ -571,7 +607,7 @@ mod tests {
     fn the_route_still_decides_where_the_leg_dials() {
         let origin = Extensions::new();
         let bag = Extensions::new();
-        bag.insert(ConnectorTarget(
+        bag.insert(ConnectorTarget::Authority(
             HostWithPort::try_from("elsewhere.example:443").unwrap(),
         ));
         origin.insert(ProxyConnectionExtensions(bag));

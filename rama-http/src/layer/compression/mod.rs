@@ -76,6 +76,9 @@
 //! ```
 //!
 
+use crate::HeaderMap;
+use crate::headers::encoding::{AcceptEncoding, AcceptEncodingPreferences, Encoding};
+
 pub mod predicate;
 pub mod stream;
 
@@ -93,6 +96,18 @@ pub use self::{
 };
 #[doc(inline)]
 pub use crate::layer::util::compression::CompressionLevel;
+
+/// Whether a client that sent `Accept-Encoding` refuses the coding `headers` already carry
+/// (RFC 9110 §12.5.3). A coding the layer does not support is not judged.
+fn refuses_present_coding(
+    headers: &HeaderMap,
+    preferences: &AcceptEncodingPreferences<AcceptEncoding>,
+    supported: AcceptEncoding,
+) -> bool {
+    Encoding::maybe_from_content_encoding_header(headers, supported).is_some_and(|coding| {
+        coding != Encoding::Identity && preferences.quality(coding).is_none_or(|q| q.as_u16() == 0)
+    })
+}
 
 #[cfg(test)]
 mod tests {
@@ -135,6 +150,34 @@ mod tests {
         {
             true
         }
+    }
+
+    #[tokio::test]
+    async fn declined_response_preserves_predicate_edits_without_accept_encoding() {
+        #[derive(Clone)]
+        struct Decline;
+        impl predicate::Predicate for Decline {
+            fn should_compress<B: StreamingBody>(&self, response: &mut Response<B>) -> bool {
+                response
+                    .headers_mut()
+                    .insert(CONTENT_ENCODING, HeaderValue::from_static("br"));
+                response.extensions().insert(PreferredEncoding::Brotli);
+                false
+            }
+        }
+
+        let svc = Compression::new(service_fn(handle)).with_compress_predicate(Decline);
+        let res = svc.serve(Request::new(Body::empty())).await.unwrap();
+        assert_eq!(res.headers()[CONTENT_ENCODING], "br");
+        assert!(!res.headers().contains_key(VARY));
+        assert_eq!(
+            res.extensions().get_ref::<PreferredEncoding>(),
+            Some(&PreferredEncoding::Brotli)
+        );
+        assert_eq!(
+            res.into_body().collect().await.unwrap().to_bytes(),
+            "Hello, World!"
+        );
     }
 
     #[tokio::test]
@@ -1073,6 +1116,36 @@ mod tests {
         let res = svc.serve(req).await.unwrap();
 
         assert_eq!(res.status(), crate::StatusCode::NOT_ACCEPTABLE);
+    }
+
+    // A body that already carries a coding is sent as is, so it is acceptable only when
+    // the client accepts that coding.
+    #[tokio::test]
+    async fn refused_present_coding_returns_406() {
+        let svc = Compression::new(service_fn(async |_| {
+            Ok::<_, Infallible>(
+                Response::builder()
+                    .header(CONTENT_ENCODING, "br")
+                    .body(Body::from("already brotli"))
+                    .unwrap(),
+            )
+        }))
+        .with_compress_predicate(Always);
+        for (accept, status) in [
+            (Some("gzip"), crate::StatusCode::NOT_ACCEPTABLE),
+            (Some("gzip, br"), crate::StatusCode::OK),
+            (None, crate::StatusCode::OK),
+        ] {
+            let mut req = Request::builder();
+            if let Some(accept) = accept {
+                req = req.header(ACCEPT_ENCODING, accept);
+            }
+            let res = svc.serve(req.body(Body::empty()).unwrap()).await.unwrap();
+            assert_eq!(res.status(), status, "{accept:?}");
+            if status == crate::StatusCode::OK {
+                assert_eq!(res.headers()[CONTENT_ENCODING], "br");
+            }
+        }
     }
 
     #[tokio::test]

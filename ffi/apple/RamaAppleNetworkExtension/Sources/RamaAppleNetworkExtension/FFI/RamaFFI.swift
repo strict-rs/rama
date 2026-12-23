@@ -165,22 +165,18 @@ final class TcpSessionCallbackBox {
     }
 }
 
-/// Per-datagram peer at the FFI boundary. Carries the textual host
-/// (in production: a numeric IP literal *without* a `%zone` suffix)
-/// and the UDP port. `scopeId` is the IPv6 zone identifier
-/// (interface index, as returned by `if_nametoindex(3)`); `0` means
-/// "no scope" and is always the case for IPv4. The Swift core
-/// translates to and from `NWEndpoint`; the FFI layer stays free of
-/// the `Network` import.
+/// Numeric peer with native IPv6 metadata carried separately from its host text.
 struct RamaUdpPeer: Hashable {
     let host: String
     let port: UInt16
     let scopeId: UInt32
+    let flowInfo: UInt32
 
-    init(host: String, port: UInt16, scopeId: UInt32 = 0) {
+    init(host: String, port: UInt16, scopeId: UInt32 = 0, flowInfo: UInt32 = 0) {
         self.host = host
         self.port = port
         self.scopeId = scopeId
+        self.flowInfo = flowInfo
     }
 }
 
@@ -196,12 +192,12 @@ final class UdpSessionCallbackBox {
     /// callback. The consumer must copy accepted payload/peer data before it
     /// returns. Keeping the views raw lets the bounded writer reject overload
     /// without first allocating and copying a datagram that it will drop.
-    let onServerDatagram: (RamaBytesView, RamaUdpPeerView) -> Void
+    let onServerDatagram: (RamaBytesView, RamaUdpPeerViewV2) -> Void
     let onClientReadDemand: (UInt64) -> Void
     let onServerClosed: () -> Void
 
     init(
-        onServerDatagram: @escaping (RamaBytesView, RamaUdpPeerView) -> Void,
+        onServerDatagram: @escaping (RamaBytesView, RamaUdpPeerViewV2) -> Void,
         onClientReadDemand: @escaping (UInt64) -> Void,
         onServerClosed: @escaping () -> Void
     ) {
@@ -329,12 +325,17 @@ func dataFromView(_ view: RamaBytesView) -> Data {
 /// side guarantees UTF-8 for all peers it emits, so a failure here
 /// is treated the same as `present == false` (no attribution).
 func peerFromView(_ view: RamaUdpPeerView) -> RamaUdpPeer? {
+    peerFromView(RamaUdpPeerViewV2(peer: view, flow_info: 0))
+}
+
+func peerFromView(_ native: RamaUdpPeerViewV2) -> RamaUdpPeer? {
+    let view = native.peer
     guard view.present, let ptr = view.host_utf8, view.host_utf8_len > 0 else {
         return nil
     }
     let bytes = UnsafeBufferPointer(start: ptr, count: Int(view.host_utf8_len))
     guard let host = String(bytes: bytes, encoding: .utf8) else { return nil }
-    return RamaUdpPeer(host: host, port: view.port, scopeId: view.scope_id)
+    return RamaUdpPeer(host: host, port: view.port, scopeId: view.scope_id, flowInfo: native.flow_info)
 }
 
 /// Run `body` with a `RamaUdpPeerView` borrowed from `peer`.
@@ -498,7 +499,7 @@ private let ramaTcpOnServerClosedCallback: @convention(c) (UnsafeMutableRawPoint
 
 private let ramaUdpOnServerDatagramCallback:
     @convention(c) (
-        UnsafeMutableRawPointer?, RamaBytesView, RamaUdpPeerView
+        UnsafeMutableRawPointer?, RamaBytesView, RamaUdpPeerViewV2
     ) -> Void = { context, view, peerView in
         guard let context else { return }
         let box = Unmanaged<UdpSessionCallbackBox>.fromOpaque(context).takeUnretainedValue()
@@ -613,33 +614,72 @@ private final class EngineLifetimeGate {
         return body(p)
     }
 
-    func stop(reason: Int32) {
+    private func drain() -> OpaquePointer? {
         condition.lock()
         let p = enginePtr
         enginePtr = nil
+        condition.unlock()
+
+        // A message reader may be awaiting a settings callback that cannot
+        // re-enter the provider lifecycle while detach holds its lock.
+        // Do not release Swift objects under the gate.
+        if let p { rama_transparent_proxy_stop_rule_updates(p) }
+
+        condition.lock()
         while readers > 0 {
             condition.wait()
         }
         condition.unlock()
+        return p
+    }
 
-        if let p {
+    func stop(reason: Int32) {
+        if let p = drain() {
             rama_transparent_proxy_engine_stop(p, reason)
         }
     }
 
     func freeIfStillOwned() {
-        condition.lock()
-        let p = enginePtr
-        enginePtr = nil
-        while readers > 0 {
-            condition.wait()
-        }
-        condition.unlock()
-
-        if let p {
+        if let p = drain() {
             rama_transparent_proxy_engine_free(p)
         }
     }
+}
+
+/// The Rust engine retains this writer until stop. Never capture the provider strongly.
+final class NetworkRuleWriter: Sendable {
+    typealias Apply = @Sendable ([RamaTransparentProxyRuleBridge], RuleUpdateCompletion) -> Void
+    let apply: Apply
+
+    init(_ apply: @escaping Apply) {
+        self.apply = apply
+    }
+}
+
+/// Single-use Rust completion independent of the lifetime of the engine handle.
+final class RuleUpdateCompletion: @unchecked Sendable {
+    private let lock = NSLock()
+    private var token: UnsafeMutableRawPointer?
+
+    init(_ token: UnsafeMutableRawPointer) {
+        self.token = token
+    }
+
+    func finish(_ error: String? = nil) {
+        let pending = lock.withLock {
+            let pending = token
+            token = nil
+            return pending
+        }
+        guard let pending else { return }
+        if let error {
+            error.withCString { rama_transparent_proxy_complete_rule_update(pending, $0) }
+        } else {
+            rama_transparent_proxy_complete_rule_update(pending, nil)
+        }
+    }
+
+    deinit { finish("provider dropped settings completion") }
 }
 
 final class RamaTransparentProxyEngineHandle: @unchecked Sendable {
@@ -688,6 +728,48 @@ final class RamaTransparentProxyEngineHandle: @unchecked Sendable {
         }
     }
 
+    private static func copyRules(_ out: RamaTransparentProxyConfig) -> [RamaTransparentProxyRuleBridge] {
+        var rules: [RamaTransparentProxyRuleBridge] = []
+        if let ptr = out.rules, out.rules_len > 0 {
+            let buffer: UnsafeBufferPointer<RamaTransparentProxyNetworkRule> =
+                UnsafeBufferPointer(start: ptr, count: Int(out.rules_len))
+            for cRule in buffer {
+                rules.append(
+                    RamaTransparentProxyRuleBridge(
+                        remoteNetwork: stringFromUtf8(
+                            cRule.remote_network_utf8,
+                            Int(cRule.remote_network_utf8_len)
+                        ),
+                        remotePrefix: cRule.remote_prefix_is_set ? cRule.remote_prefix : nil,
+                        remotePort: cRule.remote_port_is_set ? cRule.remote_port : nil,
+                        localNetwork: stringFromUtf8(
+                            cRule.local_network_utf8,
+                            Int(cRule.local_network_utf8_len)
+                        ),
+                        localPrefix: cRule.local_prefix_is_set ? cRule.local_prefix : nil,
+                        protocolRaw: cRule.protocol,
+                        exclude: cRule.exclude
+                    )
+                )
+            }
+        }
+
+        return rules
+    }
+
+    func installRuleWriter(_ writer: NetworkRuleWriter) {
+        lifetime.withEngine(default: ()) { engine in
+            rama_transparent_proxy_install_rule_writer(
+                engine, Unmanaged.passRetained(writer).toOpaque(),
+                { context, config, token in
+                    let writer = Unmanaged<NetworkRuleWriter>.fromOpaque(context).takeUnretainedValue()
+                    let rules = RamaTransparentProxyEngineHandle.copyRules(config.pointee)
+                    writer.apply(rules, RuleUpdateCompletion(token))
+                },
+                { context in Unmanaged<NetworkRuleWriter>.fromOpaque(context).release() })
+        }
+    }
+
     func config() -> RamaTransparentProxyConfigBridge? {
         lifetime.withEngine(default: Optional<RamaTransparentProxyConfigBridge>.none) {
             p -> RamaTransparentProxyConfigBridge? in
@@ -703,30 +785,7 @@ final class RamaTransparentProxyEngineHandle: @unchecked Sendable {
                 return nil
             }
 
-            var rules: [RamaTransparentProxyRuleBridge] = []
-            if let ptr = out.rules, out.rules_len > 0 {
-                let buffer: UnsafeBufferPointer<RamaTransparentProxyNetworkRule> =
-                    UnsafeBufferPointer(start: ptr, count: Int(out.rules_len))
-                for cRule in buffer {
-                    rules.append(
-                        RamaTransparentProxyRuleBridge(
-                            remoteNetwork: stringFromUtf8(
-                                cRule.remote_network_utf8,
-                                Int(cRule.remote_network_utf8_len)
-                            ),
-                            remotePrefix: cRule.remote_prefix_is_set ? cRule.remote_prefix : nil,
-                            remotePort: cRule.remote_port_is_set ? cRule.remote_port : nil,
-                            localNetwork: stringFromUtf8(
-                                cRule.local_network_utf8,
-                                Int(cRule.local_network_utf8_len)
-                            ),
-                            localPrefix: cRule.local_prefix_is_set ? cRule.local_prefix : nil,
-                            protocolRaw: cRule.protocol,
-                            exclude: cRule.exclude
-                        )
-                    )
-                }
-            }
+            let rules = Self.copyRules(out)
 
             return RamaTransparentProxyConfigBridge(
                 tunnelRemoteAddress: tunnelRemoteAddress,
@@ -885,6 +944,20 @@ final class RamaTransparentProxyEngineHandle: @unchecked Sendable {
         flowRefusalPolicy: FlowRefusalPolicy = FlowRefusalPolicy(
             passthrough: defaultUdpFlowRefusalPassthrough)
     ) -> RamaTransparentProxyUdpSessionDecision {
+        newUdpSessionV2(
+            meta: meta, onServerDatagram: { bytes, peer in onServerDatagram(bytes, peer.peer) },
+            onClientReadDemand: onClientReadDemand, onServerClosed: onServerClosed,
+            flowRefusalPolicy: flowRefusalPolicy)
+    }
+
+    func newUdpSessionV2(
+        meta: RamaTransparentProxyFlowMetaBridge,
+        onServerDatagram: @escaping (RamaBytesView, RamaUdpPeerViewV2) -> Void,
+        onClientReadDemand: @escaping (UInt64) -> Void,
+        onServerClosed: @escaping () -> Void,
+        flowRefusalPolicy: FlowRefusalPolicy = FlowRefusalPolicy(
+            passthrough: defaultUdpFlowRefusalPassthrough)
+    ) -> RamaTransparentProxyUdpSessionDecision {
         let decision: RamaTransparentProxyUdpSessionDecision? = lifetime.withEngine(
             default: nil
         ) { p -> RamaTransparentProxyUdpSessionDecision? in
@@ -894,7 +967,7 @@ final class RamaTransparentProxyEngineHandle: @unchecked Sendable {
                     onClientReadDemand: onClientReadDemand,
                     onServerClosed: onServerClosed
                 ))
-            let callbacks = RamaTransparentProxyUdpSessionCallbacks(
+            let callbacks = RamaTransparentProxyUdpSessionCallbacksV2(
                 context: callbackBox.toOpaque(),
                 on_server_datagram: ramaUdpOnServerDatagramCallback,
                 on_client_read_demand: ramaUdpOnClientReadDemandCallback,
@@ -902,7 +975,7 @@ final class RamaTransparentProxyEngineHandle: @unchecked Sendable {
             )
 
             let result = withFlowMeta(meta) { metaPtr in
-                rama_transparent_proxy_engine_new_udp_session(p, metaPtr, callbacks)
+                rama_transparent_proxy_engine_new_udp_session_v2(p, metaPtr, callbacks)
             }
             guard let action = RamaTransparentProxyFlowActionBridge(rawValue: result.action.rawValue)
             else {
@@ -1430,7 +1503,8 @@ final class RamaUdpSessionHandle: @unchecked Sendable {
             let base = raw.bindMemory(to: UInt8.self).baseAddress
             let view = RamaBytesView(ptr: base, len: Int(data.count))
             withUdpPeerView(peer) { peerView in
-                rama_transparent_proxy_udp_session_on_client_datagram(s, view, peerView)
+                rama_transparent_proxy_udp_session_on_client_datagram_v2(
+                    s, view, RamaUdpPeerViewV2(peer: peerView, flow_info: peer?.flowInfo ?? 0))
             }
         }
     }

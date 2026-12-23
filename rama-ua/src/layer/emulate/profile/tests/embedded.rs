@@ -14,11 +14,14 @@ use super::{
     *,
 };
 use crate::profile::{
-    analysis::capture::VariantValue,
-    model::identity::{FlowKey, ResumptionContext},
+    analysis::{capture::VariantValue, fingerprint::RecordedFingerprintCache},
+    model::app::{AppIdentity, AppTemplate},
+    model::identity::{FlowKey, ResumptionContext, Transport},
     selection::{
         capabilities::CapabilitySet,
-        variants::{ProfileSelector, RequestSelection, SelectionRequest, VariantPins},
+        variants::{
+            ProfileSelector, RequestSelection, SelectionRequest, VariantPins, VersionOffer,
+        },
     },
 };
 use crate::{PlatformKind, UserAgentKind, layer::emulate::SelectedUserAgentProfile};
@@ -230,6 +233,7 @@ fn request_draws(database: &UserAgentDatabase, seeds: u8) -> Vec<RequestSelectio
                         required,
                         flow: flow.clone(),
                         pins: VariantPins::default(),
+                        offer: VersionOffer::default(),
                     },
                     seed,
                     key,
@@ -504,6 +508,50 @@ fn embedded_profile(user_agent: &str) -> crate::profile::model::ua::UserAgentPro
         .unwrap()
 }
 
+/// Whether the profile of `user_agent` was recorded with `version` and the TLS it runs over.
+fn records(user_agent: &str, version: Version) -> bool {
+    let profile = embedded_profile(user_agent);
+    let components = &profile.captured.as_ref().unwrap().components;
+    match version {
+        Version::HTTP_3 => components.h3.is_some() && components.tls_quic.is_some(),
+        Version::HTTP_2 => components.h2.is_some() && components.tls_tcp.is_some(),
+        _ => components.h1.is_some() && components.tls_tcp.is_some(),
+    }
+}
+
+/// Selection can reject an HTTPS navigation before the handshake.
+fn refuses(user_agent: &str, version: Version, error: &(dyn std::error::Error + 'static)) -> bool {
+    let profile = embedded_profile(user_agent);
+    let analysis = profile.captured.as_ref().unwrap();
+    if matches!(
+        error.downcast_ref::<SelectionError>(),
+        Some(SelectionError::MissingFlow)
+    ) {
+        // A plaintext navigation does not cover HTTPS. Selection checks the
+        // flow before capabilities, so a TCP-only capture can fail here first.
+        return !secure_flow_captured(&profile, version, RequestInitiator::Navigate);
+    }
+    let error = error.to_string();
+    let components = &analysis.components;
+    let (protocol, transport) = match version {
+        Version::HTTP_3 => (&components.h3, &components.tls_quic),
+        Version::HTTP_2 => (&components.h2, &components.tls_tcp),
+        _ => (&components.h1, &components.tls_tcp),
+    };
+    let holds = |scopes: &Option<Box<[usize]>>, index| {
+        scopes
+            .as_deref()
+            .is_some_and(|scopes| scopes.contains(&index))
+    };
+    let connection_recorded = analysis.scopes.iter().enumerate().any(|(index, scope)| {
+        scope.flow.is_none() && holds(protocol, index) && holds(transport, index)
+    });
+    error.contains(&format!(
+        "incompatible with negotiated protocol {version:?}"
+    )) || (transport.is_none() && error.contains("no profile has the required capabilities"))
+        || (!connection_recorded && error.contains("no connection variant"))
+}
+
 /// Whether the profile of `user_agent` serves a request of `initiator` that the caller
 /// targets at `version`; a target is never served by another profile.
 async fn holds(user_agent: &str, initiator: RequestInitiator, version: Version) -> bool {
@@ -516,8 +564,14 @@ async fn holds(user_agent: &str, initiator: RequestInitiator, version: Version) 
             true
         }
         Err(error) => {
+            // A profile recorded without TLS or without that version cannot serve the request;
+            // one that has both is only refused for lacking the flow, or a connection
+            // recorded with that version's state.
+            let error = error.to_string();
             assert!(
-                error.to_string().contains("flow"),
+                !records(user_agent, version)
+                    || error.contains("flow")
+                    || error.contains("no connection variant"),
                 "{user_agent} {initiator:?} {version:?}: {error}"
             );
             false
@@ -551,26 +605,61 @@ async fn an_untargeted_request_offers_the_tcp_versions_its_profile_holds() {
 }
 
 #[tokio::test]
-async fn a_caller_alpn_offer_is_never_narrowed_to_the_versions_holding_its_flow() {
+async fn a_caller_alpn_offer_selects_only_a_profile_serving_the_request_under_each_version() {
+    let mut served = 0;
+    let mut refused = 0;
     for user_agent in embedded_user_agents() {
-        let profile = embedded_profile(&user_agent);
-        let components = &profile.captured.as_ref().unwrap().components;
-        let both = components.h1.is_some() && components.h2.is_some();
         for initiator in [RequestInitiator::Navigate, RequestInitiator::Ws] {
-            let held = holds(&user_agent, initiator, Version::HTTP_11).await
-                || holds(&user_agent, initiator, Version::HTTP_2).await;
+            let h1 = holds(&user_agent, initiator, Version::HTTP_11).await;
+            let h2 = holds(&user_agent, initiator, Version::HTTP_2).await;
             let request = untargeted(&user_agent, initiator);
             request.extensions().insert(TlsAlpn::http_auto());
-            let context = format!("{user_agent} {initiator:?}");
+            let context = format!("{user_agent} {initiator:?} h1 {h1} h2 {h2}");
             match selected_target(embedded_database(), request).await {
+                // The offer is sent as the caller gave it, never narrowed.
                 Ok((target, selected)) => {
-                    assert!(both, "{context}");
+                    assert!(h1 && h2, "{context}");
                     assert_eq!(target, None, "{context}");
                     assert_eq!(selected.as_deref(), Some(user_agent.as_str()), "{context}");
+                    served += 1;
                 }
-                Err(error) => assert!(!(both && held), "{context}: {error}"),
+                Err(error) => {
+                    assert!(!(h1 && h2), "{context}: {error}");
+                    refused += 1;
+                }
             }
         }
+    }
+    assert!(
+        served > 0 && refused > 0,
+        "{served} served, {refused} refused"
+    );
+}
+
+/// The selection key stays literal even when the published and wire products change.
+fn assert_selected_product(emitted: &Request<()>, original: &str) {
+    let profile = EmulationContext::of(emitted.extensions())
+        .unwrap()
+        .selected
+        .profile();
+    assert_eq!(profile.ua_str(), Some(original));
+    let selected = emitted
+        .extensions()
+        .get_ref::<SelectedUserAgentProfile>()
+        .unwrap();
+    let wire = emitted.headers()[header::USER_AGENT].to_str().unwrap();
+    assert_eq!(selected.user_agent_header.as_deref(), Some(wire));
+    if profile.key.app_templates.is_empty() {
+        assert_eq!(wire, original);
+    } else {
+        assert!(wire.starts_with(header::identity()));
+        assert!(
+            profile
+                .key
+                .app_templates
+                .iter()
+                .any(|template| template.render(None).unwrap().1 == wire)
+        );
     }
 }
 
@@ -583,27 +672,16 @@ async fn a_negotiated_version_serves_a_navigation_only_where_its_profile_holds_o
                 emulate_negotiated(embedded(), untargeted_navigation(&user_agent), version).await;
             let context = format!("{user_agent} {version:?}");
             if !held {
-                // Refused at the handshake, before any request is drawn or sent.
-                let error = emitted.unwrap_err().to_string();
+                // Refused during selection or negotiation, before sending a request.
+                let error = emitted.unwrap_err();
                 assert!(
-                    error.contains(&format!(
-                        "incompatible with negotiated protocol {version:?}"
-                    )),
+                    refuses(&user_agent, version, error.as_ref()),
                     "{context}: {error}"
                 );
                 continue;
             }
             let emitted = emitted.unwrap_or_else(|error| panic!("{context}: {error}"));
-            let selected = emitted
-                .extensions()
-                .get_ref::<SelectedUserAgentProfile>()
-                .unwrap();
-            assert_eq!(
-                selected.user_agent_header.as_deref(),
-                Some(user_agent.as_str()),
-                "{context}"
-            );
-            assert_eq!(emitted.headers()["user-agent"], user_agent.as_str());
+            assert_selected_product(&emitted, &user_agent);
             // Some navigations were captured without Fetch metadata.
             assert!(
                 emitted
@@ -625,18 +703,16 @@ async fn an_alternative_serves_a_navigation_only_where_its_profile_holds_one() {
                 emulate_alternative(embedded(), untargeted_navigation(&user_agent), version).await;
             let context = format!("{user_agent} {version:?}");
             if !held {
-                let error = emitted.unwrap_err().to_string();
+                let error = emitted.unwrap_err();
                 assert!(
-                    error.contains(&format!(
-                        "incompatible with negotiated protocol {version:?}"
-                    )),
+                    refuses(&user_agent, version, error.as_ref()),
                     "{context}: {error}"
                 );
                 continue;
             }
             let emitted = emitted.unwrap_or_else(|error| panic!("{context}: {error}"));
             assert_eq!(emitted.version(), version, "{context}");
-            assert_eq!(emitted.headers()["user-agent"], user_agent.as_str());
+            assert_selected_product(&emitted, &user_agent);
             match version {
                 Version::HTTP_2 => {
                     assert!(
@@ -671,10 +747,40 @@ async fn a_caller_alpn_keeps_an_alternative_from_switching_the_profile_version()
         let error = emulate_alternative(embedded(), request, Version::HTTP_3)
             .await
             .unwrap_err();
-        assert!(
-            error.to_string().contains("HTTP/3"),
-            "{user_agent}: {error}"
-        );
+        // A QUIC capture need not also have both TCP versions. In that
+        // case the explicit H1+H2 offer must fail before dialing.
+        let profile = embedded_profile(&user_agent);
+        // H1 over plaintext contributes a capability but cannot serve an HTTPS
+        // navigation. Selection checks the flows for the offer before dialing.
+        if matches!(
+            error.downcast_ref::<SelectionError>(),
+            Some(SelectionError::MissingFlow)
+        ) {
+            assert!(
+                [Version::HTTP_11, Version::HTTP_2]
+                    .into_iter()
+                    .any(|version| !secure_flow_captured(
+                        &profile,
+                        version,
+                        RequestInitiator::Navigate
+                    )),
+                "{user_agent}: {error}"
+            );
+            continue;
+        }
+        let capabilities = profile.capabilities();
+        if capabilities.h1 && capabilities.h2 {
+            assert!(
+                error.to_string().contains("HTTP/3"),
+                "{user_agent}: {error}"
+            );
+        } else {
+            assert!(
+                matches!(error.downcast_ref::<SelectionError>(),
+                    Some(SelectionError::MissingCapabilities(required)) if required.h1 && required.h2),
+                "{user_agent}: {error}"
+            );
+        }
     }
 }
 
@@ -694,7 +800,7 @@ async fn a_websocket_target_is_served_only_by_a_handshake_captured_in_its_form()
             // another kind of flow.
             assert_eq!(
                 holds(&user_agent, RequestInitiator::Ws, version).await,
-                websocket_captured(&profile, version),
+                secure_flow_captured(&profile, version, RequestInitiator::Ws),
                 "{user_agent} {version:?}"
             );
         }
@@ -722,10 +828,8 @@ async fn selected_target(
         .extensions()
         .get_ref::<TargetHttpVersion>()
         .map(|target| target.0);
-    let selected = request
-        .extensions()
-        .get_ref::<SelectedUserAgentProfile>()
-        .and_then(|selected| selected.user_agent_header.as_deref().map(str::to_owned));
+    let selected = EmulationContext::of(request.extensions())
+        .and_then(|context| context.selected.profile().ua_str().map(str::to_owned));
     Ok((target, selected))
 }
 
@@ -754,11 +858,17 @@ fn untargeted(user_agent: &str, initiator: RequestInitiator) -> Request<()> {
     request
 }
 
-/// Whether `profile` captured a WebSocket handshake over `version`.
-fn websocket_captured(
+/// Untagged legacy captures remain eligible on either transport.
+fn secure_flow_captured(
     profile: &crate::profile::model::ua::UserAgentProfile,
     version: Version,
+    initiator: RequestInitiator,
 ) -> bool {
+    let transport = if version == Version::HTTP_3 {
+        Transport::QuicTls
+    } else {
+        Transport::TlsTcp
+    };
     profile
         .captured
         .as_ref()
@@ -770,9 +880,10 @@ fn websocket_captured(
                 &scope.flow,
                 Some(FlowKey::Http {
                     version: captured,
-                    initiator: Some(RequestInitiator::Ws),
+                    initiator: Some(observed),
                     ..
-                }) if *captured == version
+                }) if *captured == version && *observed == initiator
+                    && scope.context.connection.transport.is_none_or(|t| t == transport)
             )
         })
 }
@@ -805,6 +916,77 @@ fn untargeted_navigation_request() -> Request<()> {
         .extension(RequestInitiator::Navigate)
         .body(())
         .unwrap()
+}
+
+#[tokio::test]
+async fn embedded_platform_and_client_selectors_replay_captured_headers() {
+    use PlatformKind::{Android, IOS, MacOS, Windows};
+    use UserAgentKind::{Alamofire, Chromium, Cronet, Dalvik, OkHttp, Safari, UrlSession};
+
+    for (label, platform, client) in [
+        ("macos", MacOS, None),
+        ("macos safari", MacOS, Some(Safari)),
+        ("windows chrome", Windows, Some(Chromium)),
+        ("android", Android, None),
+        ("android dalvik", Android, Some(Dalvik)),
+        ("android okhttp", Android, Some(OkHttp)),
+        ("cronet android", Android, Some(Cronet)),
+        ("ios", IOS, None),
+        ("ios urlsession", IOS, Some(UrlSession)),
+        ("ios alamofire", IOS, Some(Alamofire)),
+    ] {
+        let request = super::parity::navigate(Version::HTTP_11);
+        request.extensions().insert(UserAgent::new(label));
+        let emitted = emulate_seeded(embedded(), request, [1; 32])
+            .await
+            .unwrap_or_else(|err| panic!("{label}: {err}"));
+        let selected = emitted
+            .extensions()
+            .get_ref::<SelectedUserAgentProfile>()
+            .unwrap();
+        assert_eq!(selected.platform, Some(platform), "{label}");
+        if let Some(client) = client {
+            assert_eq!(selected.ua_kind, Some(client), "{label}");
+        }
+        let header = emitted.headers()[header::USER_AGENT].to_str().unwrap();
+        assert_ne!(header, label);
+        assert_eq!(Some(header), selected.user_agent_header.as_deref());
+    }
+}
+
+#[tokio::test]
+async fn embedded_mobile_apps_replay_plaintext_http() {
+    for (selector, client) in [
+        ("android dalvik", UserAgentKind::Dalvik),
+        ("android okhttp", UserAgentKind::OkHttp),
+        ("android cronet", UserAgentKind::Cronet),
+        ("ios urlsession", UserAgentKind::UrlSession),
+        ("ios alamofire", UserAgentKind::Alamofire),
+    ] {
+        let request = Request::builder()
+            .uri("http://example.com/")
+            .version(Version::HTTP_11)
+            .extension(TargetHttpVersion(Version::HTTP_11))
+            .extension(UserAgent::new(selector))
+            .body(())
+            .unwrap();
+        let emitted = emulate_seeded(embedded(), request, [1; 32])
+            .await
+            .unwrap_or_else(|err| panic!("{selector}: {err}"));
+        let selected = emitted
+            .extensions()
+            .get_ref::<SelectedUserAgentProfile>()
+            .unwrap();
+        assert_eq!(selected.ua_kind, Some(client), "{selector}");
+        assert!(
+            emitted.extensions().contains::<RequestSelection>(),
+            "{selector}"
+        );
+        assert_eq!(
+            emitted.headers()[header::USER_AGENT].to_str().unwrap(),
+            selected.user_agent_header.as_deref().unwrap()
+        );
+    }
 }
 
 #[tokio::test]
@@ -925,4 +1107,103 @@ async fn an_extended_connect_fills_the_captured_websocket_key_slot() {
             );
         }
     }
+}
+
+#[tokio::test]
+async fn app_identity_precedence_and_seeded_alternatives() {
+    let mut profile = embedded_database()
+        .iter()
+        .find(|p| {
+            p.ua_kind == Some(UserAgentKind::Cronet)
+                && p.captured.as_ref().unwrap().scopes.iter().any(|s| {
+                    matches!(&s.flow, Some(FlowKey::Http { connection, method, .. })
+                        if connection.transport == Some(Transport::Tcp)
+                            && method == rama_http::Method::GET)
+                })
+        })
+        .cloned()
+        .unwrap();
+    let ua = profile.ua_str().unwrap().to_owned();
+    let request = || {
+        Request::builder()
+            .uri("http://example.com/")
+            .version(Version::HTTP_11)
+            .extension(TargetHttpVersion(Version::HTTP_11))
+            .extension(UserAgent::new(ua.clone()))
+            .body(())
+            .unwrap()
+    };
+    let service = AppIdentity::try_new("Maps", "2").unwrap();
+    let layer =
+        |profile| ProfileEmulateLayer::new(Arc::new(UserAgentDatabase::from_iter([profile])));
+    profile.key.app_templates.clear();
+    let literal = emulate_seeded(
+        layer(profile.clone()).with_app_identity(service.clone()),
+        request(),
+        [1; 32],
+    )
+    .await
+    .unwrap();
+    assert_eq!(literal.headers()[header::USER_AGENT], ua);
+    for text in ["{name}/{version} (A)", "{name}/{version} (B)"] {
+        profile
+            .key
+            .app_templates
+            .push(AppTemplate::try_from(Box::<str>::from(text)).unwrap());
+    }
+    let default = emulate_seeded(layer(profile.clone()), request(), [1; 32])
+        .await
+        .unwrap();
+    assert!(
+        default.headers()[header::USER_AGENT]
+            .to_str()
+            .unwrap()
+            .starts_with(header::identity())
+    );
+    let layer = layer(profile).with_app_identity(service);
+    let mut choices = std::collections::BTreeSet::new();
+    for seed in 0..16 {
+        let emitted = emulate_seeded(layer.clone(), request(), [seed; 32])
+            .await
+            .unwrap();
+        let product = emitted.headers()[header::USER_AGENT].to_str().unwrap();
+        assert!(matches!(product, "Maps/2 (A)" | "Maps/2 (B)"));
+        choices.insert(product.to_owned());
+        let custom = request();
+        custom
+            .extensions()
+            .insert(AppIdentity::try_new("Weather", "5").unwrap());
+        let emitted = emulate_seeded(layer.clone(), custom, [seed; 32])
+            .await
+            .unwrap();
+        assert_eq!(
+            emitted.headers()[header::USER_AGENT],
+            product.replace("Maps/2", "Weather/5")
+        );
+    }
+    assert_eq!(choices.len(), 2);
+}
+
+#[test]
+fn default_product_lookup_requires_an_unambiguous_capture() {
+    let database = embedded_database();
+    let mut profiles = database.iter().filter(|p| p.ua_str().is_some());
+    let mut first = profiles.next().unwrap().clone();
+    let mut other = profiles
+        .find(|p| p.ua_str() != first.ua_str())
+        .unwrap()
+        .clone();
+    let template = AppTemplate::try_from(Box::<str>::from("test {name}/{version}")).unwrap();
+    let header = template.header(None).unwrap();
+    let wire = header.to_str().unwrap();
+    first.key.app_templates = [template.clone()].into_iter().collect();
+    other.key.app_templates = [template].into_iter().collect();
+    let db = UserAgentDatabase::from_iter([first.clone()]);
+    let cache = RecordedFingerprintCache::new(&db);
+    assert!(std::ptr::eq(
+        cache.get(&db, wire).unwrap(),
+        cache.get(&db, first.ua_str().unwrap()).unwrap()
+    ));
+    let db = UserAgentDatabase::from_iter([first, other]);
+    assert!(RecordedFingerprintCache::new(&db).get(&db, wire).is_none());
 }

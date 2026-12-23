@@ -34,6 +34,9 @@
 //! - All _Chromium_ User Agents are classified as [`UserAgentKind::Chromium`] (including _Google Chrome_);
 //! - All _Firefox_ User Agents are classified as [`UserAgentKind::Firefox`];
 //! - All _Safari_ User Agents are classified as [`UserAgentKind::Safari`];
+//! - Native product tokens identify Dalvik, OkHttp, Cronet, CFNetwork
+//!   ([`UserAgentKind::UrlSession`]) and Alamofire. Alamofire shares
+//!   [`HttpAgent::UrlSession`] with the native Apple client.
 //!
 //! The only [`Platform`](PlatformKind)s recognised are [`Windows`](PlatformKind::Windows),
 //! [`MacOS`](PlatformKind::MacOS), [`Linux`](PlatformKind::Linux),
@@ -47,10 +50,10 @@
 //! For UA Classification one can overwrite the [`HttpAgent`] and [`TlsAgent`] advertised by the [`UserAgent`],
 //! using the [`UserAgent::with_http_agent`] and [`UserAgent::with_tls_agent`] methods.
 //!
-//! Please open an [issue](https://github.com/plabayo/rama/issues) in case you need support for more User Agents,
-//! and have a good case to make for it. For example we might also support the default user agents used by mobile
-//! application SDKs. This makes however only sense if we can provide Http and Tls emulation for it. Also contributions
-//! are welcome in case you think we can improve or expand our data coverage for each profile.
+//! For embedded profile selection, use a platform, a client, or both, such as
+//! `macos`, `macos safari`, `android okhttp`, `android cronet`, or `ios urlsession`.
+//! Authorized probes can supply the platform for library defaults
+//! that omit it. A standalone `okhttp/5.3.2` header identifies only the client.
 
 #![doc(
     html_favicon_url = "https://raw.githubusercontent.com/plabayo/rama/main/docs/img/rama_logo.svg"

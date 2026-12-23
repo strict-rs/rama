@@ -79,6 +79,7 @@ type Receive = dyn Fn(
         &mut Context<'_>,
         &mut [IoSliceMut<'_>],
         &mut [DatagramMetadata],
+        Option<&mut [Option<Box<crate::userspace::Observation>>]>,
     ) -> Poll<Result<usize, DatagramError>>
     + Send
     + Sync;
@@ -222,10 +223,10 @@ impl DatagramGroup {
         let local = socket.local_addr()?.into_canonical_ip_addr();
         let peer = socket.peer_addr()?.into_canonical_ip_addr();
         if local != self.shared.local
-            || local.ip_addr.is_unspecified()
-            || local.port == 0
-            || peer.ip_addr.is_unspecified()
-            || peer.port == 0
+            || local.ip_addr().is_unspecified()
+            || local.port() == 0
+            || peer.ip_addr().is_unspecified()
+            || peer.port() == 0
         {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -252,13 +253,16 @@ impl DatagramGroup {
                 },
                 None => Box::new(ClosedSender),
             }),
-            receive: Box::new(move |cx, buffers, metadata| {
+            receive: Box::new(move |cx, buffers, metadata, observations| {
                 let mut owned = receive.lock();
                 let Some(socket) = owned.as_mut() else {
                     return Poll::Ready(Err(DatagramError::Closed));
                 };
 
-                let result = socket.poll_recv(cx, buffers, metadata);
+                let result = match observations {
+                    Some(obs) => socket.poll_recv_observed(cx, buffers, metadata, obs),
+                    None => socket.poll_recv(cx, buffers, metadata),
+                };
                 if received_size.load(Ordering::Relaxed) != 0 {
                     received_size.store(
                         socket.capabilities().min_receive_buffer_size,
@@ -437,6 +441,29 @@ impl DatagramSocket for DatagramSocketGroup {
         buffers: &mut [IoSliceMut<'_>],
         metadata: &mut [DatagramMetadata],
     ) -> Poll<Result<usize, DatagramError>> {
+        self.receive(cx, buffers, metadata, None)
+    }
+
+    fn poll_recv_observed(
+        &mut self,
+        cx: &mut Context<'_>,
+        buffers: &mut [IoSliceMut<'_>],
+        metadata: &mut [DatagramMetadata],
+        observations: &mut [Option<Box<crate::userspace::Observation>>],
+    ) -> Poll<Result<usize, DatagramError>> {
+        crate::meta::validate_slots(buffers.len(), observations.len())?;
+        self.receive(cx, buffers, metadata, Some(observations))
+    }
+}
+
+impl DatagramSocketGroup {
+    fn receive(
+        &mut self,
+        cx: &Context<'_>,
+        buffers: &mut [IoSliceMut<'_>],
+        metadata: &mut [DatagramMetadata],
+        mut observations: Option<&mut [Option<Box<crate::userspace::Observation>>]>,
+    ) -> Poll<Result<usize, DatagramError>> {
         if buffers.len() != metadata.len() {
             return Poll::Ready(Err(DatagramError::ReceiveSlotMismatch {
                 buffers: buffers.len(),
@@ -478,7 +505,8 @@ impl DatagramSocket for DatagramSocketGroup {
             }
 
             let mut context = Context::from_waker(waker);
-            let received = (path.receive)(&mut context, buffers, metadata);
+            let received =
+                (path.receive)(&mut context, buffers, metadata, observations.as_deref_mut());
             match received {
                 Poll::Pending => {}
                 Poll::Ready(Err(error @ DatagramError::PayloadTooLarge { .. })) => {
@@ -561,7 +589,7 @@ impl DatagramSender for DatagramGroupSender {
     ) -> Poll<Result<(), DatagramError>> {
         if datagram
             .source_ip()
-            .is_some_and(|ip| ip != self.shared.local.ip_addr)
+            .is_some_and(|ip| ip != self.shared.local.ip_addr())
         {
             return Poll::Ready(Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -598,12 +626,23 @@ impl DatagramSender for DatagramGroupSender {
             return Poll::Ready(Ok(()));
         };
 
-        let caps = sender.capabilities();
+        let capabilities = sender.capabilities();
         let mut outgoing = *datagram;
-        outgoing
-            .maybe_set_source_ip(caps.send_source_ip.then_some(self.shared.local.ip_addr))
-            .maybe_set_source_port(caps.send_source_port.then_some(self.shared.local.port));
-
+        if capabilities.send_source_ip && outgoing.source_ip().is_none() {
+            let interface = outgoing.source_interface();
+            let port = outgoing.source_port();
+            outgoing.set_source_addr(self.shared.local.into_std());
+            outgoing.maybe_set_source_port(port);
+            if let Some(interface) = interface {
+                outgoing.set_source_interface(interface);
+            }
+        }
+        if capabilities.send_source_port && outgoing.source_port().is_none() {
+            outgoing.set_source_port(self.shared.local.port());
+        }
+        if !capabilities.send_source_ip && outgoing.source_ip().is_some() {
+            outgoing = outgoing.without_source_ip();
+        }
         match sender.poll_send(cx, &outgoing) {
             Poll::Ready(Err(DatagramError::Closed)) => Poll::Ready(Ok(())),
             Poll::Pending => {
@@ -730,7 +769,7 @@ mod tests {
                 && let Poll::Ready(Ok(count)) = &result
             {
                 for meta in &mut metadata[..*count] {
-                    meta.local.ip_addr = std::net::Ipv4Addr::UNSPECIFIED.into();
+                    meta.local.set_ipv4(std::net::Ipv4Addr::UNSPECIFIED);
                 }
             }
             result
@@ -906,7 +945,7 @@ mod tests {
         let mut buf = [0; 1500];
         let meta = socket.recv(&mut buf).await.unwrap();
         assert_eq!(&buf[..meta.len], b"first");
-        assert_eq!(meta.peer.port, 1000);
+        assert_eq!(meta.peer.port(), 1000);
         let mut reply = socket.create_sender();
         reply
             .send(SendDatagram::new(meta.peer, b"reply-a"))
@@ -923,7 +962,7 @@ mod tests {
             .await
             .unwrap();
         let meta = socket.recv(&mut buf).await.unwrap();
-        assert_eq!(meta.peer.port, 1001);
+        assert_eq!(meta.peer.port(), 1001);
         reply
             .send(SendDatagram::new(meta.peer, b"reply-b"))
             .await

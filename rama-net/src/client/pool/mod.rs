@@ -9,6 +9,7 @@ use super::{ConnectionError, ConnectionErrorKind};
 
 use rama_core::error::BoxError;
 use rama_core::extensions::{Extension, Extensions, ExtensionsRef};
+use rama_core::futures::FutureExt as _;
 use rama_core::telemetry::tracing::trace;
 use rama_core::{Layer, Service};
 use rama_utils::macros::{define_inner_service_accessors, generate_set_and_with};
@@ -264,8 +265,13 @@ where
     type Output = EstablishedClientConnection<P::Connection, Input>;
     type Error = ConnectionError;
 
-    async fn serve(&self, input: Input) -> Result<Self::Output, Self::Error> {
-        let checkout = async {
+    // Not an `async fn`: the checkout future is returned as is, so the input
+    // is kept once and the checkout is not stored a second time to await it.
+    fn serve(
+        &self,
+        input: Input,
+    ) -> impl Future<Output = Result<Self::Output, Self::Error>> + Send + '_ {
+        let checkout = async move {
             let conn_id = self.req_to_conn_id.id(&input).map_err(|error| {
                 ConnectionError::local(error, ConnectionErrorKind::InvalidInput)
                     .context("pooled connector: derive connection id")
@@ -321,9 +327,10 @@ where
                     trace!(
                         "pooled connector: no connection (w/ conn id: {conn_id:?}) found, received permit to create a new one"
                     );
-                    // Boxed so that a deep connector does not grow every future wrapping the pool.
+                    // Erase the dial future on misses to bound both the checkout future's
+                    // size and the depth of Send proofs in downstream service stacks.
                     let EstablishedClientConnection { input, conn } =
-                        match Box::pin(self.inner.connect(input)).await {
+                        match self.inner.connect(input).boxed().await {
                             Ok(established) => established,
                             Err(error) => {
                                 pool.abandon(permit, &error);
@@ -353,10 +360,10 @@ where
         };
         #[cfg(feature = "dial9")]
         {
-            rama_core::telemetry::dial9::record_result("pool.checkout", checkout).await
+            rama_core::telemetry::dial9::record_result("pool.checkout", checkout)
         }
         #[cfg(not(feature = "dial9"))]
-        checkout.await
+        checkout
     }
 }
 

@@ -49,7 +49,15 @@ fn quinn_resuming_server_config(
     sessions: Arc<RecordingSessions>,
     early_data: bool,
 ) -> quinn::ServerConfig {
-    let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(common::peer_provider()))
+    let provider = common::peer_provider();
+    // BoringSSL sends X25519 first. Rustls preferring P-384 would force
+    // a HelloRetryRequest and reject 0-RTT before the ticket is tested.
+    #[cfg(feature = "boring")]
+    let provider = rustls::crypto::CryptoProvider {
+        kx_groups: vec![rustls::crypto::aws_lc_rs::kx_group::X25519],
+        ..provider
+    };
+    let mut tls = rustls::ServerConfig::builder_with_provider(Arc::new(provider))
         .with_protocol_versions(&[&rustls::version::TLS13])
         .expect("TLS 1.3 is supported")
         .with_no_client_auth()

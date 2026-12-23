@@ -74,6 +74,7 @@ where
                 reading: Reading::Init,
                 writing: Writing::Init,
                 encoded_request_extensions: None,
+                next_request_extensions: None,
                 upgrade: None,
                 // We assume a modern world where the remote speaks HTTP/1.1.
                 // If they tell us otherwise, we'll downgrade in `read_head`.
@@ -270,15 +271,20 @@ where
                     })
         } else {
             // Server receiving a request
-            let ext = Extensions::new();
-            ext.insert(Ingress(self.io.extensions().clone()));
-            ext
+            self.state
+                .next_request_extensions
+                .take()
+                .unwrap_or_else(|| {
+                    let ext = Extensions::new();
+                    ext.insert(Ingress(self.io.extensions().clone()));
+                    ext
+                })
         };
         let mut prepared_extensions = Some(prepared);
 
         let msg = match self.io.parse::<T>(
             cx,
-            ParseContext {
+            &mut ParseContext {
                 req_method: &mut self.state.method,
                 h1_parser_config: self.state.h1_parser_config.clone(),
                 h1_max_headers: self.state.h1_max_headers,
@@ -292,6 +298,9 @@ where
             Poll::Ready(Ok(msg)) => msg,
             Poll::Ready(Err(e)) => return self.on_read_head_error(e),
             Poll::Pending => {
+                if !T::is_client() {
+                    self.state.next_request_extensions = prepared_extensions;
+                }
                 let bytes = self.io.read_buf().len() as u64;
                 let activity = if bytes == 0 {
                     Activity::Idle
@@ -663,13 +672,11 @@ where
     }
 
     pub(crate) fn write_head(&mut self, head: MessageHead<T::Outgoing>, body: Option<BodyLength>) {
-        let accepts_upgrade = T::accepts_upgrade(&head.subject, self.state.method.as_ref());
+        if T::is_server() && !T::accepts_upgrade(&head.subject, self.state.method.as_ref()) {
+            // Cancel the upgrade even if the HTTP response cannot be encoded.
+            self.state.upgrade = None;
+        }
         if let Some(encoder) = self.encode_head(head, body) {
-            if T::is_server() && !accepts_upgrade {
-                // A request only proposes an upgrade. Reject its promise when
-                // the response stays HTTP, including on a reusable connection.
-                self.state.upgrade = None;
-            }
             self.state.writing = if !encoder.is_eof() {
                 Writing::Body(encoder)
             } else if encoder.is_last() {
@@ -1088,6 +1095,9 @@ struct State {
     writing: Writing,
     /// Last known request extensions encoded
     encoded_request_extensions: Option<rama_core::extensions::Extensions>,
+    /// Extensions for the next request head a server reads, kept while it has not
+    /// arrived yet, so a poll that finds no head allocates nothing.
+    next_request_extensions: Option<Extensions>,
     /// An expected pending HTTP upgrade.
     upgrade: Option<upgrade::Pending>,
     /// Either HTTP/1.0 or 1.1 connection.

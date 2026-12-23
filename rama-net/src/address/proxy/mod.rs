@@ -11,14 +11,14 @@ mod scheme;
 mod template;
 use crate::{
     Protocol,
-    address::{HostWithOptPort, HostWithPort, UserInfo},
+    address::{ConnectorTarget, HostWithOptPort, HostWithPort, UserInfo},
     http::Version,
     proto::try_to_extract_scheme_from_uri,
     std::string::String,
     transport::TransportProtocol,
     user::ProxyCredential,
 };
-use rama_utils::str::smol_str::SmolStr;
+use rama_utils::{macros::serde_str::impl_serde_str, str::smol_str::SmolStr};
 pub use template::{ProxyPathProtocolTemplate, ProxyPathTemplate, ProxyPathTemplateError};
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -31,13 +31,24 @@ pub struct ProxyAddress {
     /// How to talk to the proxy.
     pub protocol: ProxyProtocol,
 
-    /// [`Host`] of the proxy with optional (u16) port.
-    ///
-    /// [`Host`]: crate::address::Host
-    pub address: HostWithPort,
+    /// Dial target for this proxy hop.
+    pub address: ConnectorTarget,
 
     /// [`ProxyCredential`] of the proxy.
     pub credential: Option<ProxyCredential>,
+}
+
+impl ProxyAddress {
+    /// Tests whether the reached proxy matches the protocol and requested endpoint.
+    #[inline]
+    pub fn matches_reached_endpoint(&self, reached: Option<&Self>) -> bool {
+        let Some(reached) = reached else {
+            return false;
+        };
+        self.protocol == reached.protocol
+            && (self.address == reached.address
+                || self.address.clone().canonicalize() == reached.address.clone().canonicalize())
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -301,22 +312,6 @@ impl Default for ProxyProtocol {
     }
 }
 
-impl From<Protocol> for ProxyProtocol {
-    fn from(protocol: Protocol) -> Self {
-        if protocol == Protocol::HTTP {
-            Self::HTTP
-        } else if protocol == Protocol::HTTPS {
-            Self::HTTPS
-        } else if protocol == Protocol::SOCKS5 {
-            Self::SOCKS5
-        } else if protocol == Protocol::SOCKS5H {
-            Self::SOCKS5H
-        } else {
-            Self::Custom(SmolStr::new(protocol.as_str()))
-        }
-    }
-}
-
 impl TryFrom<&str> for ProxyAddress {
     type Error = BoxError;
 
@@ -356,7 +351,7 @@ impl TryFrom<&str> for ProxyAddress {
 
         Ok(Self {
             protocol,
-            address: HostWithPort::new(host, port),
+            address: HostWithPort::new(host, port).into(),
             // RFC 3986 userinfo → HTTP Basic-Auth credential. Drop the
             // credential (rather than fail the parse) if it can't be
             // expressed as Basic (e.g. empty user). The proxy will
@@ -411,9 +406,20 @@ impl Display for ProxyAddress {
     }
 }
 
-use rama_utils::macros::serde_str::impl_serde_str;
+impl serde::Serialize for ProxyAddress {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if let ConnectorTarget::Socket(address) = &self.address
+            && (address.scope_id() != 0 || address.flow_info() != 0)
+        {
+            return Err(serde::ser::Error::custom(
+                "proxy URI cannot represent IPv6 scope or flow information",
+            ));
+        }
+        serializer.collect_str(self)
+    }
+}
 
-impl_serde_str!(display ProxyAddress);
+impl_serde_str!(@de ProxyAddress);
 
 #[cfg(test)]
 mod tests {
@@ -421,10 +427,36 @@ mod tests {
 
     use super::*;
     use crate::{
-        address::{Domain, Host},
+        address::{Domain, Host, SocketAddressV6},
         uri::TemplateOperator,
         user::{Basic, credentials::basic},
     };
+
+    #[test]
+    fn proxy_serialization_preserves_representable_targets() {
+        let proxy = ProxyAddress::try_from("http://user:pass@proxy.example:8080").unwrap();
+        let json = serde_json::to_string(&proxy).unwrap();
+        assert_eq!(serde_json::from_str::<ProxyAddress>(&json).unwrap(), proxy);
+        for (flow, zone) in [(0, 3), (7, 0), (7, 3)] {
+            let native = SocketAddressV6::new("fe80::1".parse().unwrap(), 8080, flow, zone);
+            let scoped = ProxyAddress {
+                address: native.into(),
+                ..proxy.clone()
+            };
+            serde_json::to_string(&scoped).unwrap_err();
+        }
+    }
+
+    #[test]
+    fn proxy_urls_reject_scoped_ipv6_literals() {
+        for url in [
+            "http://[fe80::1%3]:8080",
+            "http://[fe80::1%253]:8080",
+            "socks5://[fe80::1%25lo0]:1080",
+        ] {
+            ProxyAddress::try_from(url).unwrap_err();
+        }
+    }
 
     #[test]
     fn test_valid_proxy() {
@@ -433,7 +465,7 @@ mod tests {
             addr,
             ProxyAddress {
                 protocol: ProxyProtocol::HTTP,
-                address: HostWithPort::local_ipv4(8080),
+                address: HostWithPort::local_ipv4(8080).into(),
                 credential: None,
             }
         );
@@ -449,7 +481,8 @@ mod tests {
                 address: HostWithPort::new(
                     Host::Name(Domain::from_static("proxy.example.com")),
                     80
-                ),
+                )
+                .into(),
                 credential: None,
             }
         );
@@ -462,7 +495,7 @@ mod tests {
             addr,
             ProxyAddress {
                 protocol: ProxyProtocol::HTTP,
-                address: HostWithPort::local_ipv4(8080),
+                address: HostWithPort::local_ipv4(8080).into(),
                 credential: Some(basic!("foo", "bar").into()),
             }
         );
@@ -475,7 +508,7 @@ mod tests {
             addr,
             ProxyAddress {
                 protocol: ProxyProtocol::HTTP,
-                address: HostWithPort::local_ipv4(8080),
+                address: HostWithPort::local_ipv4(8080).into(),
                 credential: Some(Basic::new_insecure(non_empty_str!("foo")).into()),
             }
         );
@@ -488,7 +521,7 @@ mod tests {
             addr,
             ProxyAddress {
                 protocol: ProxyProtocol::HTTP,
-                address: HostWithPort::local_ipv4(8080),
+                address: HostWithPort::local_ipv4(8080).into(),
                 credential: None,
             }
         );
@@ -501,7 +534,7 @@ mod tests {
             addr,
             ProxyAddress {
                 protocol: ProxyProtocol::HTTP,
-                address: HostWithPort::local_ipv4(8080),
+                address: HostWithPort::local_ipv4(8080).into(),
                 credential: Some(basic!("foo", "bar").into()),
             }
         );
@@ -514,7 +547,7 @@ mod tests {
             addr,
             ProxyAddress {
                 protocol: ProxyProtocol::HTTP,
-                address: HostWithPort::local_ipv4(8080),
+                address: HostWithPort::local_ipv4(8080).into(),
                 credential: Some(Basic::new_insecure(non_empty_str!("foo")).into()),
             }
         );
@@ -529,7 +562,8 @@ mod tests {
             addr,
             ProxyAddress {
                 protocol: ProxyProtocol::HTTPS,
-                address: HostWithPort::new(Host::Name(Domain::from_static("my.proxy.io.")), 9999),
+                address: HostWithPort::new(Host::Name(Domain::from_static("my.proxy.io.")), 9999)
+                    .into(),
                 credential: Some(basic!("foo-cc-be", "baz").into()),
             }
         );
@@ -542,7 +576,8 @@ mod tests {
             addr,
             ProxyAddress {
                 protocol: ProxyProtocol::HTTPS,
-                address: HostWithPort::new(Host::Name(Domain::from_static("my.proxy.io.")), 9999),
+                address: HostWithPort::new(Host::Name(Domain::from_static("my.proxy.io.")), 9999)
+                    .into(),
                 credential: Some(Basic::new_insecure(non_empty_str!("foo-cc-be")).into()),
             }
         );
@@ -555,7 +590,7 @@ mod tests {
             addr,
             ProxyAddress {
                 protocol: ProxyProtocol::SOCKS5H,
-                address: HostWithPort::local_ipv6(60000),
+                address: HostWithPort::local_ipv6(60000).into(),
                 credential: Some(Basic::new_insecure(non_empty_str!("foo")).into()),
             }
         );
@@ -568,7 +603,7 @@ mod tests {
             addr,
             ProxyAddress {
                 protocol: ProxyProtocol::SOCKS5H,
-                address: HostWithPort::local_ipv6(60000),
+                address: HostWithPort::local_ipv6(60000).into(),
                 credential: Some(Basic::new_insecure(non_empty_str!("foo")).into()),
             }
         );
@@ -646,7 +681,7 @@ mod tests {
     #[test]
     fn masque_proxy_addresses() {
         let addr: ProxyAddress = "h3+udp://proxy.example".parse().unwrap();
-        assert_eq!(addr.address.port, 443);
+        assert_eq!(addr.address.port(), 443);
         assert_eq!(addr.protocol.http_version(), Some(Version::HTTP_3));
         assert!(addr.protocol.carries(TransportProtocol::Tcp));
         assert!(addr.protocol.carries(TransportProtocol::Udp));
@@ -764,6 +799,9 @@ mod tests {
             (ProxyProtocol::SOCKS5H_UDP_TLS, "socks5h+udp+tls"),
             (ProxyProtocol::connect_udp(Version::HTTP_3), "h3+udp"),
         ] {
+            if !scheme.contains('+') {
+                assert_eq!(ProxyProtocol::from(Protocol::from_static(scheme)), protocol);
+            }
             assert_eq!(protocol.to_string(), scheme);
             assert_eq!(ProxyProtocol::try_from_scheme(scheme).unwrap(), protocol);
         }

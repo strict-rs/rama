@@ -15,6 +15,9 @@ env:
   # Rustdoc uses `--cfg docsrs`, which enables nightly-only `doc_cfg`
   # annotations. Track latest nightly, same as docs.rs does.
   RUSTDOC_TOOLCHAIN: nightly
+  # Same temporary HAR Send workaround as CI-unstable.yml.
+  # https://github.com/rust-lang/rust/issues/167796
+  NIGHTLY_WORKAROUND: "-Znext-solver=coherence -Zhigher-ranked-assumptions=yes"
   SEGMENT_DOWNLOAD_TIMEOUT_MINS: 5
   # rustdoc env shared by every doc job. Each job appends nothing platform-
   # specific; the platform comes from `--target` (or native target for
@@ -46,7 +49,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: stable
           components: rustfmt
@@ -67,7 +70,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{ env.RUSTDOC_TOOLCHAIN }}
       - uses: ./.github/actions/rust-cache
@@ -78,7 +81,8 @@ jobs:
       - name: cargo doc (linux)
         run: cargo +${{ env.RUSTDOC_TOOLCHAIN }} doc --all-features --no-deps -p rama
         env:
-          RUSTDOCFLAGS: ${{env.RUSTDOCFLAGS_BASE}}
+          RUSTFLAGS: ${{ env.NIGHTLY_WORKAROUND }}
+          RUSTDOCFLAGS: ${{ env.RUSTDOCFLAGS_BASE }} ${{ env.NIGHTLY_WORKAROUND }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: doc-linux
@@ -98,7 +102,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{ env.RUSTDOC_TOOLCHAIN }}
       - uses: ./.github/actions/rust-cache
@@ -109,7 +113,8 @@ jobs:
       - name: cargo doc (macos)
         run: cargo +${{ env.RUSTDOC_TOOLCHAIN }} doc --all-features --no-deps -p rama
         env:
-          RUSTDOCFLAGS: ${{env.RUSTDOCFLAGS_BASE}}
+          RUSTFLAGS: ${{ env.NIGHTLY_WORKAROUND }}
+          RUSTDOCFLAGS: ${{ env.RUSTDOCFLAGS_BASE }} ${{ env.NIGHTLY_WORKAROUND }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: doc-macos
@@ -130,7 +135,7 @@ jobs:
         with:
           persist-credentials: false
       - uses: ilammy/setup-nasm@72793074d3c8cdda771dba85f6deafe00623038b # v1.5.2
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{ env.RUSTDOC_TOOLCHAIN }}
       - uses: ./.github/actions/rust-cache
@@ -143,7 +148,8 @@ jobs:
       - name: cargo doc (windows)
         run: cargo +${{ env.RUSTDOC_TOOLCHAIN }} doc --all-features --no-deps -p rama
         env:
-          RUSTDOCFLAGS: ${{env.RUSTDOCFLAGS_BASE}}
+          RUSTFLAGS: ${{ env.NIGHTLY_WORKAROUND }}
+          RUSTDOCFLAGS: ${{ env.RUSTDOCFLAGS_BASE }} ${{ env.NIGHTLY_WORKAROUND }}
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: doc-windows
@@ -163,7 +169,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # v1
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # v1
         with:
           toolchain: ${{ env.RUST_TOOLCHAIN }}
       - name: Install Graphviz
@@ -200,7 +206,7 @@ jobs:
         working-directory: ./docs
         run: |
           set -eux
-          mkdir -p www/book www/docs www/static
+          mkdir -p www/book www/docs www/static www/.well-known
           cp -r book/book/* www/book/
           # Linux at the root of /docs/ — the canonical default target.
           cp -r ../doc-artifacts/doc-linux/. www/docs/
@@ -209,34 +215,34 @@ jobs:
             mkdir -p "www/docs/${t}"
             cp -r "../doc-artifacts/doc-${t}/." "www/docs/${t}/"
           done
+          cp rustdoc-worker.js www/docs/
           cp -r ./static/* www/static/
           cp index.html www/index.html
           cp trademark.html www/trademark.html
           cp sitemap.xml www/sitemap.xml
           cp robots.txt www/robots.txt
+          cp .well-known/rama-security.asc www/.well-known/
+          cp .well-known/security.txt www/.well-known/security.txt
+          date -u -d '+364 days' +'Expires: %Y-%m-%dT%H:%M:%SZ' >> www/.well-known/security.txt
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           # Preserve the cache pruning policy from setup-uv v6.
           prune-cache: true
-      - uses: taiki-e/install-action@ba5e746c23a7afe3397118297613968c6e2d46e6 # v2.90.16
+      - uses: ./.github/actions/install-tools
         with:
           tool: just
       # The README's LoC badge reads this file from the published site.
       - name: Generate LoC badge
         run: just scripts/ci/loc-badge docs/www/static/badges/loc.json
-      - name: Report Pages payload size
-        run: |
-          set -eu
-          bytes="$(du -sb ./docs/www | cut -f1)"
-          files="$(find ./docs/www -type f | wc -l | tr -d ' ')"
-          echo "Pages payload: ${bytes} bytes across ${files} files"
-          if [ "${bytes}" -gt 1000000000 ]; then
-            echo "::warning::GitHub Pages published sites may be no larger than 1 GB; this payload is ${bytes} bytes before artifact compression."
-          fi
-      - name: Upload artifact
-        uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+      - name: Pack rustdoc and check Pages tar size
+        run: uv run --frozen --project scripts/ci python scripts/ci/pack_pages.py docs/www "$RUNNER_TEMP/artifact.tar"
+      - name: Upload checked Pages tar
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          path: ./docs/www
+          name: github-pages
+          path: ${{ runner.temp }}/artifact.tar
+          retention-days: 1
+          if-no-files-found: error
 
   # Deployment only runs from `main`. On feature branches & PRs the build job
   # still runs (so the Pages artifact is downloadable for debugging), but the

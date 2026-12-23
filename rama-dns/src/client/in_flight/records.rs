@@ -4,7 +4,8 @@ use crate::{
     client::resolver::ServiceBindingRecord,
     wire::{Name, Txt},
 };
-use std::net::{Ipv4Addr, Ipv6Addr};
+use rama_net::address::Ipv6AddrWithOptZone;
+use std::net::Ipv4Addr;
 
 /// Select the table with this record's concrete result type.
 pub(crate) trait Record: Sized {
@@ -70,4 +71,10 @@ macro_rules! record_families {
     };
 }
 
-record_families!(a: Ipv4Addr, aaaa: Ipv6Addr, cname: Name, txt: Txt, binding: ServiceBindingRecord);
+record_families!(
+    a: Ipv4Addr,
+    aaaa: Ipv6AddrWithOptZone,
+    cname: Name,
+    txt: Txt,
+    binding: ServiceBindingRecord,
+);

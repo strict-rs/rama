@@ -1,12 +1,14 @@
 //! Bounded synchronous fuzz entry points and timing hooks for transport-independent H3 state.
 
+use rama_quic::ReceivedDatagram;
+
 use super::{
     Error,
     connection::{Config, Shared},
     control::{Control, Role},
     datagram::{
         AbortRequest, DatagramConfig, DatagramDrops, DatagramLimits, Demux, MIN_DATAGRAM_CHARGE,
-        ReceiveEnd, Semantics,
+        ReceiveEnd, RequestReceiveState, Semantics,
     },
     frame::{FrameDecoder, FrameEvent},
     headers::{encode_request_fields, request_head as decode_request_head},
@@ -39,7 +41,7 @@ use std::{
     mem,
     pin::Pin,
     rc::Rc,
-    sync::{Arc, atomic::AtomicBool},
+    sync::Arc,
     task::{Context, Poll, Waker},
     time::Duration,
 };
@@ -363,7 +365,7 @@ impl DemuxDriver {
                 stream,
                 Semantics::Claimed,
                 NoAbort,
-                Arc::new(AtomicBool::new(false)),
+                RequestReceiveState::default(),
                 self.now,
             )
             .run();
@@ -377,7 +379,10 @@ impl DemuxDriver {
             .deliver(
                 &self.config,
                 stream,
-                payload,
+                &ReceivedDatagram {
+                    sequence: 0,
+                    payload: payload.clone(),
+                },
                 self.now,
                 Duration::from_millis(100),
             )
@@ -392,7 +397,10 @@ impl DemuxDriver {
             .deliver(
                 &self.config,
                 stream,
-                payload,
+                &ReceivedDatagram {
+                    sequence: 0,
+                    payload: payload.clone(),
+                },
                 self.now,
                 Duration::from_millis(100),
             )
@@ -417,7 +425,7 @@ impl DemuxDriver {
                     pending_len: held.max(1),
                     max_buffered_bytes: (2 * registered + held) * charge,
                 },
-                violations: ViolationPolicy::default(),
+                ..DatagramConfig::default()
             },
             now: Instant::now(),
             registered: registered as u64,
@@ -451,7 +459,7 @@ impl DemuxDriver {
                     pending_len: 1,
                     max_buffered_bytes: budget,
                 },
-                violations: ViolationPolicy::default(),
+                ..DatagramConfig::default()
             },
             now: Instant::now(),
             registered: registered as u64,
@@ -479,7 +487,10 @@ impl DemuxDriver {
             .deliver(
                 &self.config,
                 stream,
-                payload,
+                &ReceivedDatagram {
+                    sequence: 0,
+                    payload: payload.clone(),
+                },
                 self.now,
                 Duration::from_millis(100),
             )
@@ -577,7 +588,16 @@ pub fn datagram_demux(input: &[u8]) -> (DatagramDrops, u64) {
                     },
                 );
                 delivered += 1;
-                demux.deliver(&config, stream, &Bytes::from(payload), now, lifetime)
+                demux.deliver(
+                    &config,
+                    stream,
+                    &ReceivedDatagram {
+                        sequence: u64::from(seq),
+                        payload: Bytes::from(payload),
+                    },
+                    now,
+                    lifetime,
+                )
             }
             // Streams register once, in order, as the driver sees them.
             1 if stream >= next_stream => {
@@ -594,13 +614,13 @@ pub fn datagram_demux(input: &[u8]) -> (DatagramDrops, u64) {
                     stream,
                     semantics,
                     abort,
-                    Arc::new(AtomicBool::new(false)),
+                    RequestReceiveState::default(),
                     now,
                 )
             }
             // A refused response ends what a provisional claim had queued.
             2 if op & 16 != 0 => {
-                demux.refuse(stream);
+                _ = demux.refuse(stream);
                 Default::default()
             }
             2 => demux.decide(&config, stream, op & 8 != 0),
@@ -720,7 +740,8 @@ pub fn request_head(input: &[u8]) -> usize {
     }
     let mut accepted = 0;
     for extended_connect in [false, true] {
-        let Ok(request) = decode_request_head(fields.clone(), extended_connect) else {
+        let Ok(request) = decode_request_head(fields.clone(), extended_connect, Default::default())
+        else {
             continue;
         };
         accepted += 1;
@@ -755,7 +776,8 @@ pub fn request_head(input: &[u8]) -> usize {
             .decode_field_section(0, encoded)
             .expect("the encoder output decodes")
             .expect("static-only sections never block");
-        let again = decode_request_head(decoded, extended_connect).expect("re-encoded head");
+        let again = decode_request_head(decoded, extended_connect, Default::default())
+            .expect("re-encoded head");
         assert_eq!(again.method(), request.method());
         assert_eq!(again.uri(), request.uri());
         let sent = sent.of(request.headers().clone());
@@ -930,12 +952,22 @@ mod tests {
                 ],
                 2,
             ),
+            // A scheme that cannot round-trip through a URI is refused.
+            (
+                &[
+                    (method, "GET"),
+                    (scheme, "-"),
+                    (authority, "example.com"),
+                    (path, "/"),
+                ],
+                0,
+            ),
             // An empty-port Host is not the same authority, so it is replaced.
             (
                 &[
                     (path, ""),
                     (method, "v"),
-                    (scheme, "-"),
+                    (scheme, "x"),
                     (authority, "-"),
                     (host, "-:"),
                 ],
@@ -946,7 +978,7 @@ mod tests {
                 &[
                     (path, ""),
                     (method, "~"),
-                    (scheme, "-"),
+                    (scheme, "x"),
                     (authority, "\u{fffd}"),
                     (host, "bad host"),
                 ],
@@ -967,7 +999,7 @@ mod tests {
                 &[
                     (path, ""),
                     (method, "v"),
-                    (scheme, "-"),
+                    (scheme, "x"),
                     (authority, "@"),
                     (host, "ee.e-ehhhhhhhhhh"),
                 ],
@@ -985,7 +1017,7 @@ mod tests {
             ),
             // Accepted like H1/H2, but a Host unusable as the only authority is not sent on.
             (
-                &[(path, ""), (method, "~"), (scheme, "-"), (host, "bad host")],
+                &[(path, ""), (method, "~"), (scheme, "x"), (host, "bad host")],
                 2,
             ),
             // Bare asterisk targets keep their scheme in an extension.

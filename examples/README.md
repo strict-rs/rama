@@ -33,6 +33,7 @@ You can find these integration tests at [./tests/integration](./tests/integratio
 - [`http_abort.rs`](./src/http_abort.rs) - A small example how one can control a lower network layer from within the http (application) layer
 - [`http_form.rs`](./src/http_form.rs) - Form handling example
 - [`http_health_check.rs`](./src/http_health_check.rs) - Health check endpoint implementation
+- [`http_files.rs`](./src/http_files.rs) - resolve a named request and export it as a portable HTTP file offline
 - [`http_har_replay.rs`](./src/http_har_replay.rs): HAR replay demonstration
 - [`http_k8s_health.rs`](./src/http_k8s_health.rs) - Kubernetes health check implementation
 - [`http_record_har.rs`](./src/http_record_har.rs) - HAR recording on a Relay/Peek MITM proxy
@@ -176,6 +177,8 @@ Other locations that demonstrate how to make and run a Transparent Proxy:
 
 ### HaProxy
 
+- [TCP and QUIC ingress](./src/ingress_proxy.rs) demonstrates
+  round-robin balancing across two backends for HTTP/1.1, HTTP/2 and HTTP/3.
 - [`haproxy_client_ip.rs`](./src/haproxy_client_ip.rs) -
   shows how to support, optionally, HaProxy (v1/v2) in a rama web service,
   supporting load balancers that support the propagation of client IP address.

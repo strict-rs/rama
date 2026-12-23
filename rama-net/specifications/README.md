@@ -98,7 +98,11 @@ Packet parsing and construction in [`src/ip/`](../src/ip/):
 * [rfc791.txt](./ip/rfc791.txt) — IPv4 headers, options and fragmentation.
   Traffic class remains raw DSCP/ECN bits; identification is caller-owned.
 * [rfc8200.txt](./ip/rfc8200.txt) — IPv6 base/extension headers and fragments.
-  Structural parsing is bounded; there is no reassembly or option execution.
+  See [IP fragmentation](../src/ip/fragment/) for §4.5,
+  [RFC 5722](ip/rfc5722.txt) §4, [RFC 6946](ip/rfc6946.txt) §4,
+  [RFC 7112](ip/rfc7112.txt) §5 and [RFC 8900](ip/rfc8900.txt) §§3–4.
+  See also [RFC 3168](../../rama-udp/specifications/rfc3168.txt) §5.3 and
+  [RFC 6864](../../rama-tcp/specifications/rfc6864.txt) §4.3.
   RFC 9673 changes router Hop-by-Hop processing, not these wire layouts.
 * [rfc1071.txt](./ip/rfc1071.txt) — one's-complement Internet checksum.
   Edits recompute the header checksum rather than using the incremental formula
@@ -106,6 +110,11 @@ Packet parsing and construction in [`src/ip/`](../src/ip/):
 * [rfc792.txt](./ip/rfc792.txt) and [rfc4443.txt](./ip/rfc4443.txt) — ICMPv4/v6
   forwarding errors, bounded quotations and checksums. No deprecated Source
   Quench generation or RFC 4884 extension objects.
+  [IP dispatch](../src/ip/dispatch.rs) follows RFC 8200 §4 for upper-layer
+  lookup and RFC 4443 §2.4 for quoted protocols. See
+  `rfc792_short_quote_routes_to_tcp` and
+  `rfc4443_unknown_error_follows_quoted_extensions`. Each transport must
+  verify the quoted flow before applying an error.
 * [rfc1812.txt](./ip/rfc1812.txt) and [rfc8201.txt](./ip/rfc8201.txt) — hop limits,
   error suppression and Packet Too Big metadata; route/PMTU state belongs to callers.
 

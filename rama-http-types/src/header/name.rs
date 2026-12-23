@@ -130,11 +130,20 @@ macro_rules! standard_headers {
             ($konst:ident, $upcase:ident, $name_bytes:literal $(, $trailer:ident)?);
         )+
     ) => {
-        #[derive(Debug, Clone, Copy, Eq, PartialEq, Hash)]
+        #[derive(Debug, Clone, Copy, Eq, PartialEq)]
+        #[repr(u8)]
         pub enum StandardHeader {
             $(
                 $konst,
             )+
+        }
+
+        // One byte instead of the derived `isize` discriminant: header maps hash it per lookup.
+        impl Hash for StandardHeader {
+            #[inline]
+            fn hash<H: Hasher>(&self, state: &mut H) {
+                state.write_u8(*self as u8);
+            }
         }
 
         $(
@@ -1769,6 +1778,20 @@ impl HeaderName {
 
     pub(super) fn into_bytes(self) -> Bytes {
         self.inner.into()
+    }
+
+    /// The same name in bytes of its own, never sharing a buffer it was parsed from.
+    pub(crate) fn detached(&self) -> Self {
+        match self.inner {
+            Repr::Standard(_) => self.clone(),
+            Repr::Custom(ref v) => {
+                // SAFETY: `ByteStr::from_utf8_unchecked` requires valid UTF-8; the bytes are
+                // a copy of a custom name, which is ASCII.
+                let name =
+                    unsafe { ByteStr::from_utf8_unchecked(Bytes::copy_from_slice(v.0.as_bytes())) };
+                Custom(name).into()
+            }
+        }
     }
 
     #[inline]

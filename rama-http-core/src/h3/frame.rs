@@ -580,6 +580,23 @@ mod tests {
     }
 
     #[test]
+    fn empty_data_frame_keeps_following_data_visible() {
+        let mut wire = frame(FrameType::DATA, b"");
+        wire.extend_from_slice(&frame(FrameType::DATA, b"next"));
+        let mut dec = FrameDecoder::new(8);
+        dec.feed(&wire).unwrap();
+        assert_eq!(
+            drain(&mut dec),
+            vec![
+                FrameEvent::DataHeader { len: 0 },
+                FrameEvent::DataHeader { len: 4 },
+                FrameEvent::DataChunk(Bytes::from_static(b"next")),
+            ]
+        );
+        assert!(dec.is_at_frame_boundary());
+    }
+
+    #[test]
     fn rejects_invalid_fixed_layout_payloads() {
         for ty in [
             FrameType::CANCEL_PUSH,
@@ -671,6 +688,41 @@ mod tests {
         );
         assert_eq!(events[1], FrameEvent::DataHeader { len: 1 });
         assert_eq!(events[2], FrameEvent::DataChunk(Bytes::from_static(b"x")));
+    }
+
+    #[test]
+    fn unknown_and_single_integer_frames_preserve_following_frames() {
+        let ty = FrameType::new(0x41);
+        let payload = b"\x07\x01\x00";
+        let mut wire = frame(ty, payload);
+        wire.extend_from_slice(&frame(FrameType::GOAWAY, b"\x40\x04"));
+        wire.extend_from_slice(&frame(FrameType::MAX_PUSH_ID, b"\x05"));
+
+        for capture in [false, true] {
+            for split in 0..=wire.len() {
+                let mut dec = FrameDecoder::new(payload.len())
+                    .with_ignored_payload_capture(if capture { payload.len() } else { 0 });
+                let mut events = Vec::new();
+                for chunk in [&wire[..split], &wire[split..]] {
+                    dec.feed(chunk).unwrap();
+                    events.extend(drain(&mut dec));
+                }
+                assert_eq!(
+                    events,
+                    [
+                        FrameEvent::Ignored {
+                            ty,
+                            len: payload.len() as u64,
+                            payload: capture.then(|| Bytes::from_static(payload)),
+                        },
+                        FrameEvent::GoAway(4),
+                        FrameEvent::MaxPushId(5),
+                    ],
+                    "capture: {capture}, split: {split}"
+                );
+                assert!(dec.is_at_frame_boundary());
+            }
+        }
     }
 
     #[test]

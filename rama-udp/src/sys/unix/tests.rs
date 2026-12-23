@@ -1,6 +1,7 @@
 use std::net::UdpSocket;
 
 use super::*;
+use rama_core::error::CauseExt as _;
 
 /// RFC 9298 §3 and QUIC's path-MTU discovery need the kernel to set DF on IPv4; the
 /// capability flag only says the option was accepted, so read back what it holds.
@@ -236,21 +237,24 @@ pub(super) fn decode_with_flags(
         push(&mut encoder);
     }
     let name = MaybeUninit::new(name);
-    // SAFETY: `decode_recv` needs `name` initialized and `hdr`'s control buffer to meet
-    // `cmsg::Iter::new`'s contract. `name` is a zeroed `sockaddr_storage` with fields
-    // written, and libc declares every one of its bytes as a field, so the copies kept
-    // them all. The control pointer is `control`: `cmsg::Aligned`, all `cmsg::LEN` bytes
-    // initialized, and not written during the call.
-    unsafe { decode_recv(&name, &hdr, len, original_len, flags) }
+    // SAFETY: the fixture initializes the family and matching address, and `control` is aligned, initialized and stable.
+    unsafe {
+        decode_recv(
+            &name,
+            &hdr,
+            size_of::<libc::sockaddr_storage>(),
+            len,
+            original_len,
+            flags,
+        )
+    }
 }
 
 /// Decode `storage`, built by [`storage_v4`] or [`storage_v6`] or zeroed.
 fn decode_storage(storage: libc::sockaddr_storage) -> io::Result<SocketAddr> {
     let storage = MaybeUninit::new(storage);
-    // SAFETY: `decode_socket_addr` needs every byte initialized: the storage started
-    // zeroed, only fields were written, and libc declares every byte of it as a field,
-    // so the copies kept them all.
-    unsafe { decode_socket_addr(&storage) }
+    // SAFETY: the fixture initializes the family and any matching IP address.
+    unsafe { decode_socket_addr(&storage, size_of::<libc::sockaddr_storage>()) }
 }
 
 /// Control messages the kernel cut short describe the datagram only in part, so the entry
@@ -302,6 +306,24 @@ fn the_peer_address_decodes_from_native_v4_storage() {
     );
 }
 
+#[test]
+fn peer_address_decoding_needs_only_the_native_prefix() {
+    let peer = SocketAddr::V4(SocketAddrV4::new(Ipv4Addr::LOCALHOST, 1234));
+    let native = SockAddr::from(peer);
+    let mut storage = MaybeUninit::<libc::sockaddr_storage>::uninit();
+    // SAFETY: the separate storages hold at least `native.len()` bytes, the IPv4 address length.
+    unsafe {
+        ptr::copy_nonoverlapping(
+            native.as_ptr().cast::<u8>(),
+            storage.as_mut_ptr().cast::<u8>(),
+            native.len() as usize,
+        );
+    }
+    // SAFETY: the copy initializes the family and native IPv4 address at the start of storage.
+    let decoded = unsafe { decode_socket_addr(&storage, native.len() as usize) }.unwrap();
+    assert_eq!(decoded, peer);
+}
+
 /// The v6 form carries two more fields, and a scope identifier is what makes
 /// a link-local reply reach the right interface.
 #[test]
@@ -317,9 +339,12 @@ fn an_address_family_that_is_not_ip_is_rejected() {
     let mut storage: libc::sockaddr_storage = unsafe { mem::zeroed() };
     storage.ss_family = libc::AF_UNIX as _;
     let error = decode_storage(storage).unwrap_err();
-    assert!(
-        error.to_string().contains(&libc::AF_UNIX.to_string()),
-        "the refusal names the family it got: {error}"
+    assert_eq!(
+        error
+            .get_ref()
+            .unwrap()
+            .context_value::<libc::c_int>("family"),
+        Some(&libc::AF_UNIX)
     );
 }
 
@@ -437,4 +462,33 @@ fn the_ecn_codepoint_decodes_from_the_v4_traffic_class() {
     .unwrap();
 
     assert_eq!(meta.ecn, Some(EcnCodepoint::Ect0));
+}
+
+#[test]
+fn a_connected_send_names_a_destination_with_different_flow_information() {
+    let peer = SocketAddrV6::new(Ipv6Addr::LOCALHOST, 443, 7, 0).into();
+    let destination = SocketAddrV6::new(Ipv6Addr::LOCALHOST, 443, 8, 0).into();
+    assert!(super::super::is_connected_peer(Some(peer), peer));
+    assert!(!super::super::is_connected_peer(Some(peer), destination));
+}
+
+#[test]
+fn a_short_v6_peer_is_rejected_at_the_receive_boundary() {
+    let mut buffer = [0];
+    let mut slots = [IoSliceMut::new(&mut buffer)];
+    let mut metadata = [RecvMeta::default()];
+    let receive = |hdr: &mut libc::msghdr| {
+        // SAFETY: receive supplies writable aligned address storage through the header.
+        unsafe {
+            hdr.msg_name
+                .cast::<libc::sockaddr_storage>()
+                .write(storage_v6(Ipv6Addr::LOCALHOST, 443, 7, 3))
+        };
+        hdr.msg_namelen = (size_of::<libc::sockaddr_in6>() - 1) as _;
+        hdr.msg_controllen = 0;
+        1
+    };
+    // SAFETY: the fixture initializes the address storage and supplies the reported length.
+    let error = unsafe { recv_single_with(&mut slots, &mut metadata, receive) }.unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
 }

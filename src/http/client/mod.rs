@@ -13,7 +13,6 @@ use crate::{
     http::{Body as ResponseBody, Request, Response, StreamingBody},
     net::client::{
         ConnectRequest, ConnectorService, EstablishedClientConnection, EstablishedProxyRoute,
-        ProxyDialer,
     },
     service::BoxService,
     tcp::client::service::TcpConnector,
@@ -59,7 +58,7 @@ pub mod builder;
 pub use builder::EasyHttpConnectorBuilder;
 
 mod proxy_connector;
-use proxy_connector::DefaultProxyHttpConnector;
+use proxy_connector::DefaultProxyForwardMethod;
 #[doc(inline)]
 pub use proxy_connector::{
     DefaultProxyConnector, MaybeForwardedConnection, MaybeForwardedConnector, NoProxyConnection,
@@ -167,9 +166,9 @@ pub type DefaultHttpWebClient<Body = crate::http::Body> = EasyHttpWebClient<
     (),
 >;
 
-type DefaultForwardConnection<Body> = <proxy::HttpForwardProxyConnector<
-    ProxyDialer<DefaultProxyHttpConnector<TcpConnector, Body>>,
-> as ConnectorService<ConnectRequest>>::Connection;
+type DefaultForwardConnection<Body> = builder::ForwardConnection<
+    <DefaultProxyForwardMethod<TcpConnector, Body> as ConnectorService<ConnectRequest>>::Connection,
+>;
 
 /// A blocking HTTP(S) client using Rama's default pooled web connector stack.
 pub type BlockingHttpWebClient = BlockingHttpClient<DefaultHttpWebClient>;
@@ -418,7 +417,11 @@ where
     type Output = S::Output;
     type Error = S::Error;
 
-    async fn serve(&self, mut request: Request<RequestBody>) -> Result<Self::Output, Self::Error> {
+    // Not an `async fn`, so the returned future does not also keep the request.
+    fn serve(
+        &self,
+        mut request: Request<RequestBody>,
+    ) -> impl Future<Output = Result<Self::Output, Self::Error>> + Send + '_ {
         let forwarded = self
             .extensions
             .get_ref::<EstablishedProxyRoute>()
@@ -427,7 +430,7 @@ where
         if !forwarded {
             remove_proxy_auth_request_headers(request.headers_mut());
         }
-        self.inner.serve(request).await
+        self.inner.serve(request)
     }
 }
 
@@ -497,7 +500,7 @@ mod tests {
     use std::{
         convert::Infallible,
         fmt::Debug,
-        net::{Ipv4Addr, Ipv6Addr},
+        net::Ipv4Addr,
         num::NonZeroUsize,
         sync::{
             Arc,
@@ -521,11 +524,11 @@ mod tests {
     use rama_http::{Body, BodyExtractExt, Version, proxy::ProxyRequestBody};
     use rama_http_backend::server::HttpServer;
     use rama_net::{
-        address::{ProxyAddress, ProxyProtocol},
+        address::{Ipv6AddrWithOptZone, ProxyAddress, ProxyProtocol},
         client::{
             ConnectRequest, ConnectionError, ConnectionErrorDomain, ConnectionErrorKind,
             ConnectorService, ConnectorTarget, EstablishedProxyRoute, PlaintextProxyOnly,
-            ProxyRoute, ProxyRouteFailureCache, ProxyRouteFailureCacheConfig,
+            ProxyDialer, ProxyRoute, ProxyRouteFailureCache, ProxyRouteFailureCacheConfig,
             ProxyRouteFailureCacheScope, ProxyRoutes,
         },
         http::TargetHttpVersion,
@@ -624,7 +627,7 @@ mod tests {
         MockConnectorService::new(move |input: &ConnectRequest| {
             let created_connections = created_connections.clone();
             let conn = created_connections.fetch_add(1, Ordering::Relaxed);
-            let target = input.connector_target().unwrap().to_string();
+            let target = input.connector_authority().unwrap().to_string();
 
             // count responses created on this specific connection
             let created_response = Arc::new(AtomicUsize::new(0));
@@ -1410,7 +1413,7 @@ mod tests {
         fn lookup_ipv6(
             &self,
             _: Domain,
-        ) -> impl Stream<Item = Result<Ipv6Addr, Self::Error>> + Send + '_ {
+        ) -> impl Stream<Item = Result<Ipv6AddrWithOptZone, Self::Error>> + Send + '_ {
             stream::empty()
         }
     }
@@ -1732,7 +1735,7 @@ mod tests {
                 async move {
                     assert_eq!(
                         input.extensions.get_ref::<ConnectorTarget>(),
-                        Some(&ConnectorTarget(proxy.address.clone())),
+                        Some(&proxy.address.clone()),
                     );
                     assert_eq!(
                         input.extensions.get_ref::<ProxyRoute>(),

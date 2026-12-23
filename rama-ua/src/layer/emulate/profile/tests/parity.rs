@@ -13,9 +13,6 @@ use crate::{
     },
 };
 
-const LEGACY_PROFILES: &[u8] =
-    include_bytes!("../../../../profile/format/legacy/tests/browser_profiles.json");
-
 #[derive(Debug, ExtensionsRef)]
 struct Sink(Extensions);
 
@@ -557,37 +554,6 @@ async fn input_header_order_orders_caller_headers_and_is_removed() {
 }
 
 #[tokio::test]
-async fn legacy_profile_files_are_emulated_as_captured_profiles() {
-    let database = Arc::new(UserAgentDatabase::try_from_json_slice(LEGACY_PROFILES).unwrap());
-    assert!(database.iter().all(|profile| profile.captured.is_some()));
-    for kind in [
-        UserAgentKind::Chromium,
-        UserAgentKind::Firefox,
-        UserAgentKind::Safari,
-    ] {
-        for version in [Version::HTTP_11, Version::HTTP_2] {
-            let emitted = emulate(
-                ProfileEmulateLayer::new(database.clone()).with_selector(client(kind)),
-                navigate(version),
-            )
-            .await
-            .unwrap_or_else(|error| panic!("{kind} {version:?}: {error}"));
-            assert_emulated(&emitted, kind);
-            // Legacy H2 frame arrays cannot prove completeness, so their SETTINGS stay native.
-            let lowered = emitted
-                .extensions()
-                .get_ref::<ProfilePreservationReport>()
-                .unwrap()
-                .differences
-                .contains(&ProfilePreservationDifference::LoweredProfileItem {
-                    item: LoweredProfileItem::Http2Settings,
-                });
-            assert_eq!(lowered, version == Version::HTTP_2, "{kind} {version:?}");
-        }
-    }
-}
-
-#[tokio::test]
 async fn relayed_requests_replay_against_a_drawn_connection() {
     let inner = service_fn(|request: Request<()>| async move {
         ProfileEmulateRelayRequestModifier::new(service_fn(async |request: Request<()>| {
@@ -643,7 +609,12 @@ async fn class_hints_select_a_profile_of_their_class_and_never_reach_the_wire() 
                 assert_eq!(Some(wire), selected.user_agent_header.as_deref());
                 let parsed = UserAgent::new(wire.to_owned());
                 if let Some(device) = device {
-                    assert_eq!(parsed.device(), Some(device), "{hint}: {wire}");
+                    // CFNetwork and OkHttp can omit the device from the wire header.
+                    // In that case the authorized capture supplies the platform.
+                    let observed = parsed
+                        .device()
+                        .or_else(|| selected.platform.map(|p| p.device()));
+                    assert_eq!(observed, Some(device), "{hint}: {wire}");
                 }
                 if let Some(platform) = platform {
                     assert_eq!(selected.platform, Some(platform), "{hint}: {wire}");

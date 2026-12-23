@@ -101,11 +101,12 @@ where
     where
         B: StreamingBody,
     {
-        let status = response.status();
-        let version = response.version();
-        let headers = response.headers().clone();
-        let extensions = response.extensions();
-        self(status, version, &headers, extensions)
+        self(
+            response.status(),
+            response.version(),
+            response.headers(),
+            response.extensions(),
+        )
     }
 }
 
@@ -172,6 +173,7 @@ where
 ///
 /// - They're gRPC, which has its own protocol specific compression scheme.
 /// - It's an image as determined by the `content-type` starting with `image/`.
+/// - It's compressed already: WOFF fonts (`font/woff`, `font/woff2`), audio or video.
 /// - They're Server-Sent Events (SSE) as determined by the `content-type` being `text/event-stream`.
 /// - The response is less than 32 bytes.
 ///
@@ -196,63 +198,65 @@ where
 ///
 /// [`Compression`]: super::Compression
 /// [`CompressionLayer`]: super::CompressionLayer
-#[derive(Debug, Clone)]
-pub struct DefaultPredicate(
-    And<And<And<SizeAbove, NotForContentType>, NotForContentType>, NotForContentType>,
-);
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct DefaultPredicate;
 
 impl DefaultPredicate {
     /// Create a new `DefaultPredicate`.
     #[must_use]
     pub fn new() -> Self {
-        let inner = SizeAbove::new(SizeAbove::DEFAULT_MIN_SIZE)
-            .and(NotForContentType::GRPC)
-            .and(NotForContentType::IMAGES)
-            .and(NotForContentType::SSE);
-        Self(inner)
-    }
-}
-
-impl Default for DefaultPredicate {
-    fn default() -> Self {
-        Self::new()
+        Self
     }
 }
 
 impl Predicate for DefaultPredicate {
-    fn should_compress<B>(&self, response: &mut rama_http_types::Response<B>) -> bool
-    where
-        B: StreamingBody,
-    {
-        self.0.should_compress(response)
+    fn should_compress<B: StreamingBody>(
+        &self,
+        response: &mut rama_http_types::Response<B>,
+    ) -> bool {
+        default_should_compress(response, false)
     }
 }
 
-#[derive(Debug, Clone)]
-pub struct DefaultStreamPredicate(And<SizeAbove, NotForContentType>);
+#[derive(Debug, Clone, Default)]
+#[non_exhaustive]
+pub struct DefaultStreamPredicate;
 
 impl DefaultStreamPredicate {
     /// Create a new `DefaultStreamPredicate`.
     #[must_use]
     pub fn new() -> Self {
-        let inner = SizeAbove::new(SizeAbove::DEFAULT_MIN_SIZE).and(NotForContentType::IMAGES);
-        Self(inner)
-    }
-}
-
-impl Default for DefaultStreamPredicate {
-    fn default() -> Self {
-        Self::new()
+        Self
     }
 }
 
 impl Predicate for DefaultStreamPredicate {
-    fn should_compress<B>(&self, response: &mut rama_http_types::Response<B>) -> bool
-    where
-        B: StreamingBody,
-    {
-        self.0.should_compress(response)
+    fn should_compress<B: StreamingBody>(
+        &self,
+        response: &mut rama_http_types::Response<B>,
+    ) -> bool {
+        default_should_compress(response, true)
     }
+}
+
+fn default_should_compress<B: StreamingBody>(
+    response: &mut rama_http_types::Response<B>,
+    streaming: bool,
+) -> bool {
+    if !SizeAbove::default().should_compress(response) {
+        return false;
+    }
+    let Some(essence) = extract_essence(response.headers().get_all(header::CONTENT_TYPE)) else {
+        return true;
+    };
+    NotForContentType::IMAGES.allows(&essence)
+        && NotForContentType::WOFF.allows(&essence)
+        && NotForContentType::AUDIO.allows(&essence)
+        && NotForContentType::VIDEO.allows(&essence)
+        && (streaming
+            || (NotForContentType::GRPC.allows(&essence)
+                && NotForContentType::SSE.allows(&essence)))
 }
 
 /// Preferred response encoding requested by a compression predicate.
@@ -374,6 +378,15 @@ impl NotForContentType {
         exception: Some(arcstr!("image/svg+xml")),
     };
 
+    /// Predicate that won't compress WOFF and WOFF2 fonts, which are compressed already.
+    pub const WOFF: Self = Self::new(arcstr!("font/woff"));
+
+    /// Predicate that won't compress audio.
+    pub const AUDIO: Self = Self::new(arcstr!("audio/"));
+
+    /// Predicate that won't compress video.
+    pub const VIDEO: Self = Self::new(arcstr!("video/"));
+
     /// Predicate that won't compress Server-Sent Events (SSE) responses.
     pub const SSE: Self = Self::new(arcstr!("text/event-stream"));
 
@@ -385,6 +398,16 @@ impl NotForContentType {
             exception: None,
         }
     }
+
+    fn allows(&self, essence: &str) -> bool {
+        if let Some(except) = &self.exception
+            && starts_with_ignore_ascii_case(essence, except.as_str())
+        {
+            return true;
+        }
+
+        !starts_with_ignore_ascii_case(essence, self.content_type.as_str())
+    }
 }
 
 impl Predicate for NotForContentType {
@@ -394,13 +417,7 @@ impl Predicate for NotForContentType {
     {
         let essence = extract_essence(response.headers().get_all(header::CONTENT_TYPE));
         let essence = essence.as_deref().unwrap_or_default();
-        if let Some(except) = &self.exception
-            && starts_with_ignore_ascii_case(essence, except.as_str())
-        {
-            return true;
-        }
-
-        !starts_with_ignore_ascii_case(essence, self.content_type.as_str())
+        self.allows(essence)
     }
 }
 
@@ -422,6 +439,36 @@ mod tests {
     }
 
     /// The type is the one a browser extracts from several lines: the last valid one.
+    #[test]
+    fn defaults_skip_formats_that_are_compressed_already() {
+        for (content_type, compress) in [
+            ("font/woff2", false),
+            ("font/woff", false),
+            ("audio/ogg", false),
+            ("video/mp4", false),
+            ("image/webp", false),
+            ("image/svg+xml", true),
+            ("font/ttf", true),
+            ("text/css", true),
+        ] {
+            let mut response = Response::new(Body::from(vec![b'a'; 64]));
+            response.headers_mut().insert(
+                header::CONTENT_TYPE,
+                rama_http_types::HeaderValue::from_static(content_type),
+            );
+            assert_eq!(
+                DefaultPredicate::new().should_compress(&mut response),
+                compress,
+                "{content_type}"
+            );
+            assert_eq!(
+                DefaultStreamPredicate::new().should_compress(&mut response),
+                compress,
+                "{content_type}"
+            );
+        }
+    }
+
     #[test]
     fn not_for_content_type_reads_every_line() {
         for (lines, compress) in [

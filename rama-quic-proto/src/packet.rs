@@ -114,10 +114,18 @@ impl<'a> RoutingPacket<'a> {
         })
     }
 
+    #[inline(always)]
     pub fn dst_cid(&self) -> &ConnectionId {
         self.header.dst_cid()
     }
 
+    /// Whether this packet carries an Initial header.
+    #[inline(always)]
+    pub fn is_initial(&self) -> bool {
+        matches!(self.header, ProtectedHeader::Initial(_))
+    }
+
+    #[inline(always)]
     pub fn is_initial_or_0rtt(&self) -> bool {
         matches!(
             self.header,
@@ -129,6 +137,7 @@ impl<'a> RoutingPacket<'a> {
         )
     }
 
+    #[inline(always)]
     pub fn data(&self) -> &'a [u8] {
         self.data
     }
@@ -873,10 +882,11 @@ impl ProtectedHeader {
         grease_quic_bit: bool,
     ) -> Result<Self, PacketDecodeError> {
         let first = buf.get::<u8>()?;
-        if !grease_quic_bit && first & FIXED_BIT == 0 {
-            return Err(PacketDecodeError::InvalidHeader("fixed bit unset"));
-        }
+        let missing_fixed_bit = !grease_quic_bit && first & FIXED_BIT == 0;
         if first & LONG_HEADER_FORM == 0 {
+            if missing_fixed_bit {
+                return Err(PacketDecodeError::InvalidHeader("fixed bit unset"));
+            }
             let spin = first & SPIN_BIT != 0;
 
             Ok(Self::Short {
@@ -885,7 +895,10 @@ impl ProtectedHeader {
             })
         } else {
             let version = buf.get::<Version>()?;
-
+            // Version Negotiation leaves the low seven bits unused.
+            if missing_fixed_bit && !version.is_negotiation() {
+                return Err(PacketDecodeError::InvalidHeader("fixed bit unset"));
+            }
             let dst_cid = ConnectionId::decode_long(buf)
                 .ok_or(PacketDecodeError::InvalidHeader("malformed cid"))?;
             let src_cid = ConnectionId::decode_long(buf)
@@ -1010,8 +1023,8 @@ impl PacketNumber {
         }
     }
 
-    /// The shortest encoding of `n`, or `None` when it is more than
-    /// [`MAX_PACKET_NUMBER_DISTANCE`] past `largest_acked`.
+    /// The shortest encoding of `n`, or `None` when it exceeds [`MAX_PACKET_NUMBER`]
+    /// or is more than [`MAX_PACKET_NUMBER_DISTANCE`] past `largest_acked`.
     pub fn new(n: u64, largest_acked: u64) -> Option<Self> {
         Self::new_at_least(n, largest_acked, 1)
     }
@@ -1020,7 +1033,7 @@ impl PacketNumber {
     /// may ask for.
     pub fn new_at_least(n: u64, largest_acked: u64, min_len: u8) -> Option<Self> {
         let distance = n.saturating_sub(largest_acked);
-        if distance > MAX_PACKET_NUMBER_DISTANCE {
+        if n > MAX_PACKET_NUMBER || distance > MAX_PACKET_NUMBER_DISTANCE {
             return None;
         }
         let range = distance * 2;
@@ -1255,6 +1268,20 @@ impl SpaceId {
 mod tests {
     use super::*;
 
+    #[test]
+    fn regression_version_negotiation_unused_bit() {
+        let parser = FixedLengthConnectionIdParser::new(0);
+        for first in [0x80, 0xc0] {
+            for grease in [true, false] {
+                let wire = [first, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1];
+                RoutingPacket::decode(&wire, &parser, &[Version::V1], grease).unwrap();
+            }
+        }
+        RoutingPacket::decode(&[0], &parser, &[Version::V1], false).unwrap_err();
+        let ordinary = [0x80, 0, 0, 0, 1, 0, 0, 0, 1, 0];
+        RoutingPacket::decode(&ordinary, &parser, &[Version::V1], false).unwrap_err();
+        RoutingPacket::decode(&ordinary, &parser, &[Version::V1], true).unwrap();
+    }
     fn long_packet(version: Version, ty: LongHeaderType, token_len: u64, length: u64) -> Vec<u8> {
         let mut bytes = Vec::new();
         bytes.push(ty.to_byte(version.to_wire().unwrap()));
@@ -1598,6 +1625,8 @@ mod tests {
         check_pn(PacketNumber::new(0x10, 0).unwrap(), &[0x10]);
         check_pn(PacketNumber::new(0x100, 0).unwrap(), &[0x01, 0x00]);
         check_pn(PacketNumber::new(0x10000, 0).unwrap(), &[0x01, 0x00, 0x00]);
+        assert!(PacketNumber::new(MAX_PACKET_NUMBER, MAX_PACKET_NUMBER - 1).is_some());
+        assert!(PacketNumber::new(MAX_PACKET_NUMBER + 1, MAX_PACKET_NUMBER).is_none());
     }
 
     #[test]

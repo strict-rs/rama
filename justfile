@@ -521,15 +521,48 @@ watch-check:
     @cargo install cargo-watch
     cargo watch -x check -x test
 
+# Keep each CLI argument intact, e.g. just rama -H 'User-Agent: desktop' example.com
+[unix]
+[positional-arguments]
 rama +ARGS:
-    cargo run -p rama-cli -- {{ARGS}}
+    cargo run -p rama-cli -- "$@"
 
+[windows]
+[extension('.ps1')]
+[positional-arguments]
+rama +ARGS:
+    #!powershell.exe -File
+    cargo run -p rama-cli -- @args
+    exit $LASTEXITCODE
+
+[unix]
+[positional-arguments]
 rama-fp *ARGS:
-    cargo run -p rama-fp -- {{ARGS}}
+    cargo run -p rama-fp -- "$@"
 
+[windows]
+[extension('.ps1')]
+[positional-arguments]
+rama-fp *ARGS:
+    #!powershell.exe -File
+    cargo run -p rama-fp -- @args
+    exit $LASTEXITCODE
+
+[unix]
+[positional-arguments]
 watch-rama-fp *ARGS:
     @cargo install cargo-watch
-    cargo watch -x 'run -p rama-fp -- {{ARGS}}'
+    cargo watch --use-shell=none -- cargo run -p rama-fp -- "$@"
+
+[windows]
+[extension('.ps1')]
+[positional-arguments]
+watch-rama-fp *ARGS:
+    #!powershell.exe -File
+    cargo install cargo-watch
+    if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+    cargo watch --use-shell=none -- cargo run -p rama-fp -- @args
+    exit $LASTEXITCODE
 
 docker-build-rama-cli:
     docker build -f rama-cli/infra/Dockerfile -t glendc/rama-cli:latest .
@@ -539,11 +572,6 @@ docker-build-rama-cli:
 [unix]
 update-embedded-profiles DAYS="14":
     just rama-fp/update-embedded-profiles {{quote(DAYS)}}
-
-# Apply rama-fp's embedded-profile exclusions to the current embedded set.
-[unix]
-exclude-embedded-profiles:
-    just rama-fp/exclude-embedded-profiles
 
 example NAME:
         cargo run -p rama-examples --bin {{NAME}}
@@ -603,6 +631,10 @@ detect-biggest-crates:
 
 mdbook-serve:
     cd docs/book && mdbook serve
+
+# Verify every crate before tagging, including codegen without a system protoc.
+publish-dry-run $PROTOC="rama-vendored-protoc-only":
+    cargo publish --workspace --locked --dry-run
 
 publish *ARGS:
     cargo publish --workspace {{ARGS}}

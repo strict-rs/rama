@@ -114,6 +114,7 @@ pub use streams::{ClosedStream, Written};
 #[cfg(fuzzing)]
 pub use streams::{SendStream, Streams};
 
+pub use datagrams::{DatagramReceiveEnd, DatagramReceiveFin, ReceivedDatagram};
 pub(crate) use datagrams::{Datagrams, SendDatagramError};
 pub(crate) use lifecycle::{Event, SideArgs};
 // `State` is re-exported under `fuzzing`, which is what its own declaration is written for.
@@ -225,6 +226,7 @@ pub(crate) struct Connection {
     deferred_migration: Option<DeferredMigration>,
     /// The server's preferred address for the family in use, once advertised (client only).
     preferred_address: Option<SocketAddr>,
+    preferred_address_interface: u32,
     /// How far this client got with that address.
     preferred_state: PreferredAddressState,
     /// The candidate path while it is being probed.
@@ -466,6 +468,7 @@ impl Connection {
             prev_path: None,
             deferred_migration: None,
             preferred_address: None,
+            preferred_address_interface: 0,
             preferred_state: PreferredAddressState::Unused,
             candidate: None,
             server_candidate: None,

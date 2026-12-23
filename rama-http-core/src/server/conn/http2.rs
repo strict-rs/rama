@@ -11,7 +11,7 @@ use rama_core::Service;
 use rama_core::extensions::ExtensionsRef;
 use rama_core::graceful::WeakScope;
 use rama_http::{Request, Response};
-use rama_http_types::conn::H2ServerContextParams;
+use rama_http_types::{conn::H2ServerContextParams, proto::HeaderValueWhitespacePolicy};
 use std::borrow::Cow;
 use std::task::ready;
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -382,6 +382,18 @@ impl Builder {
     }
 
     rama_utils::macros::generate_set_and_with! {
+        /// Sets how outer SP and HTAB of regular field values are handled, received and sent.
+        ///
+        /// Default is [`HeaderValueWhitespacePolicy::DEFAULT`]. Only [`HeaderValueWhitespacePolicy::STRICT`]
+        /// follows RFC 9113 §8.2.1; see [`HeaderValueWhitespacePolicy`] for the deviations.
+        /// [`H2ServerContextParams::header_value_whitespace`] overrides it per connection.
+        pub fn header_value_whitespace(mut self, policy: HeaderValueWhitespacePolicy) -> Self {
+            self.h2_builder.header_value_whitespace = policy;
+            self
+        }
+    }
+
+    rama_utils::macros::generate_set_and_with! {
         /// Set the deadline for receiving a request head: the client preface and
         /// every HEADERS block with its CONTINUATION frames.
         ///
@@ -477,6 +489,9 @@ fn apply_h2_server_context_params(
     if let Some(settings) = &params.initial_settings {
         cfg.initial_settings = Some(settings.clone());
     }
+    if let Some(policy) = params.header_value_whitespace {
+        cfg.header_value_whitespace = policy;
+    }
     if let Some(v) = params.enable_connect_protocol {
         cfg.enable_connect_protocol = v;
     }
@@ -511,10 +526,45 @@ fn apply_h2_server_context_params(
 
 #[cfg(test)]
 mod tests {
+    use std::future::poll_fn;
+
+    use rama_core::{ServiceInput, service::service_fn};
+    use tokio::{
+        io::{AsyncWriteExt, duplex},
+        net::TcpStream,
+        time::advance,
+    };
+
     use crate::service::VoidHttpService;
-    use tokio::net::TcpStream;
 
     use super::*;
+
+    #[tokio::test(start_paused = true)]
+    async fn ready_preface_remainder_cannot_revive_an_expired_head() {
+        let (mut client, io) = duplex(4096);
+        let builder = Builder::new(WeakScope::detached())
+            .without_idle_timeout()
+            .with_header_read_timeout(HeaderReadTimeout {
+                grace: Duration::from_secs(2),
+                min_rate: 256,
+                ceiling: Duration::from_secs(5),
+            });
+        let service = service_fn(async |_: Request<IncomingBody>| Ok(Response::default()));
+        let connection = builder.serve_connection(ServiceInput::new(io), service);
+        tokio::pin!(connection);
+
+        client.write_all(b"PRI * HTTP/2.0").await.unwrap();
+        assert!(
+            poll_fn(|cx| Poll::Ready(connection.as_mut().poll(cx)))
+                .await
+                .is_pending()
+        );
+
+        advance(Duration::from_secs(3)).await;
+        client.write_all(b"\r\n\r\nSM\r\n\r\n").await.unwrap();
+        let result = poll_fn(|cx| Poll::Ready(connection.as_mut().poll(cx))).await;
+        assert!(matches!(result, Poll::Ready(Err(err)) if err.is_timeout()));
+    }
 
     #[test]
     fn local_reset_retention_is_forwarded_to_h2() {

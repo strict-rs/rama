@@ -8,8 +8,7 @@ mod builder;
 mod error;
 mod model;
 
-mod crc32c;
-pub(crate) use crc32c::Crc32cHasher;
+pub(crate) use rama_net::codec::crc32c::Crc32cHasher;
 
 pub use crate::protocol::ip::{IPv4, IPv6};
 pub use builder::{Builder, WriteToHeader, Writer};
@@ -161,6 +160,23 @@ impl<'a> TryFrom<&'a [u8]> for Header<'a> {
 mod tests {
     use super::*;
     use model::{Type, TypeLengthValue};
+
+    #[test]
+    fn short_caller_constructed_header_has_no_payload() {
+        for len in 0..MINIMUM_LENGTH {
+            let header = Header {
+                header: vec![0; len].into(),
+                version: Version::Two,
+                command: Command::Proxy,
+                protocol: Protocol::Unspecified,
+                addresses: Addresses::Unspecified,
+            };
+            assert_eq!(header.length(), 0);
+            assert!(header.address_bytes().is_empty());
+            assert!(header.tlv_bytes().is_empty());
+            assert!(header.tlvs().next().is_none());
+        }
+    }
 
     #[test]
     fn no_tlvs() {
